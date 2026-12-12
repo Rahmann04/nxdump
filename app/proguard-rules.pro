@@ -1,1 +1,2 @@
 -keep class com.nxdump.core.** { *; }
+-keep class com.nxdump.CpkNative { *; }

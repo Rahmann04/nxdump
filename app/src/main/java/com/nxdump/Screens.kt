@@ -103,6 +103,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.nxdump.core.FileTree
+import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------------------------
 // Helpers
@@ -784,6 +785,48 @@ private fun SectionLabel(t: String) {
     )
 }
 
+
+@Composable
+private fun CpkToolsPanel() {
+ val context=LocalContext.current
+ val scope=androidx.compose.runtime.rememberCoroutineScope()
+ var archive by remember{mutableStateOf<android.net.Uri?>(null)}
+ var source by remember{mutableStateOf<android.net.Uri?>(null)}
+ var info by remember{mutableStateOf<CpkToolkit.ArchiveInfo?>(null)}
+ var busy by remember{mutableStateOf(false)}
+ var compression by remember{mutableStateOf(false)}
+ var status by remember{mutableStateOf<String?>(null)}
+ val pickArchive=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){u->if(u!=null){archive=u;info=null;status=null;try{context.contentResolver.takePersistableUriPermission(u,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){}}}
+ val pickSource=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){u->if(u!=null){source=u;try{context.contentResolver.takePersistableUriPermission(u,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){}}}
+ val pickTarget=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){u->val input=archive;if(u!=null&&input!=null)scope.launch{busy=true;status="Extracting CPK archive…";try{CpkToolkit.extract(context,input,u);status="Extraction completed."}catch(e:Exception){status="Extraction failed: ${e.message}"}finally{busy=false}}}
+ val createPacked=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){u->val folder=source;if(u!=null&&folder!=null)scope.launch{busy=true;status="Creating CPK archive…";try{CpkToolkit.pack(context,folder,u,compression);status="CPK archive created."}catch(e:Exception){status="Packing failed: ${e.message}"}finally{busy=false}}}
+ Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
+  Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+   Text("CPK Toolkit",style=MaterialTheme.typography.titleMedium)
+   Text("Read archive contents, extract files, or create a new CPK archive.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+   OutlinedButton(onClick={pickArchive.launch(arrayOf("*/*"))},modifier=Modifier.fillMaxWidth(),enabled=!busy){Text(archive?.lastPathSegment?:"Select CPK archive")}
+   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    Button(onClick={val input=archive?:return@Button;scope.launch{busy=true;status="Reading CPK…";try{info=CpkToolkit.list(context,input);status="Archive read successfully."}catch(e:Exception){status="Unable to read CPK: ${e.message}"}finally{busy=false}}},enabled=archive!=null&&!busy,modifier=Modifier.weight(1f)){Text("Read")}
+    Button(onClick={if(archive!=null)pickTarget.launch(null)},enabled=archive!=null&&!busy,modifier=Modifier.weight(1f)){Text("Extract")}
+   }
+   HorizontalDivider()
+   OutlinedButton(onClick={pickSource.launch(null)},modifier=Modifier.fillMaxWidth(),enabled=!busy){Text(source?.lastPathSegment?:"Select folder to pack")}
+   Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=compression,onCheckedChange={compression=it},enabled=!busy);Text("Enable CRILAYLA compression (files up to 256 MiB)")}
+   Button(onClick={if(source!=null)createPacked.launch("archive.cpk")},enabled=source!=null&&!busy,modifier=Modifier.fillMaxWidth()){Text("Create CPK")}
+   if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+   status?.let{Text(it,style=MaterialTheme.typography.bodySmall,color=if(it.contains("failed",true)||it.contains("unable",true))MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)}
+   info?.let{a->
+    HorizontalDivider()
+    Text("Files: ${a.count} · Mode: ${a.mode} · Alignment: ${a.alignment}",style=MaterialTheme.typography.labelMedium)
+    Text("Version: ${a.version}",style=MaterialTheme.typography.bodySmall)
+    LazyColumn(Modifier.fillMaxWidth().height(240.dp)){items(a.files,key={it.path}){f->
+     ListItem(headlineContent={Text(f.path,maxLines=2,overflow=TextOverflow.Ellipsis)},supportingContent={Text("${fmtSize(f.size)} · stored ${fmtSize(f.storedSize)}${if(f.compressed)" · CRILAYLA" else ""}")})
+    }}
+   }
+  }
+ }
+}
+
 @Composable
 fun SettingsScreen(vm: AppViewModel, pickers: Pickers, snack: SnackbarHostState) {
     Scaffold(
@@ -802,4 +845,6 @@ fun SettingsScreen(vm: AppViewModel, pickers: Pickers, snack: SnackbarHostState)
             Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            CpkToolsPanel()
+
             SectionLabel("Keys")
