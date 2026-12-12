@@ -100,6 +100,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.nxdump.core.FileTree
 
 // ---------------------------------------------------------------------------------------------
 // Helpers
@@ -409,6 +410,15 @@ private fun OptionRow(title: String, sub: String, checked: Boolean, onChange: (B
     )
 }
 
+private fun findExplorerNode(root: FileTree.Node, path: String): FileTree.Node? {
+    if (path.isEmpty()) return root
+    var node = root
+    for (part in path.split('/')) {
+        node = node.children.firstOrNull { it.name == part && it.directory } ?: return null
+    }
+    return node
+}
+
 @Composable
 fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -417,6 +427,10 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
     var useUpdate by remember(g.appId) { mutableStateOf(true) }
     var sel by remember(g.appId) { mutableIntStateOf(0) }
     val hasUpdate = g.updates.isNotEmpty()
+    var browse by remember(g.appId) { mutableStateOf(false) }
+    var explorerPath by remember(g.appId) { mutableStateOf("") }
+    var selectedPaths by remember(g.appId) { mutableStateOf(setOf<String>()) }
+    val chosenUpdate = if (hasUpdate && useUpdate) g.updates[minOf(sel, g.updates.size - 1)] else null
     var dlcOn by remember(g.appId) { mutableStateOf(false) }
     var dlcSel by remember(g.appId, g.dlc.map { it.titleId }) { mutableStateOf(g.dlc.map { it.titleId }.toSet()) }
     val dlcPicked = g.dlc.filter { it.titleId in dlcSel }
@@ -463,6 +477,119 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
             }
             TextButton(onClick = pickers.addFile) { Text(if (hasUpdate) "Add another update\u2026" else "Add update file\u2026") }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            FilledTonalButton(
+                onClick = {
+                    explorerPath = ""
+                    selectedPaths = emptySet()
+                    vm.loadExplorer(g, chosenUpdate)
+                    browse = true
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+                Text("Browse RomFS / ExeFS")
+            }
+            if (browse) {
+                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("File explorer", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        vm.loadExplorer(g, chosenUpdate)
+                        explorerPath = ""
+                        selectedPaths = emptySet()
+                    }) { Text("Reload") }
+                    TextButton(onClick = { browse = false; vm.closeExplorer() }) { Text("Close") }
+                }
+                when {
+                    vm.explorerLoading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    vm.explorerError != null -> Text(
+                        vm.explorerError ?: "Unable to read contents",
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(8.dp),
+                    )
+                    vm.explorerRoot != null -> {
+                        val root = vm.explorerRoot!!
+                        val current = findExplorerNode(root, explorerPath) ?: root
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (explorerPath.isNotEmpty()) {
+                                IconButton(onClick = { explorerPath = explorerPath.substringBeforeLast('/', "") }) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Parent folder")
+                                }
+                            }
+                            Text(
+                                if (explorerPath.isEmpty()) "/" else explorerPath,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (current.children.isEmpty()) {
+                            Text("This folder is empty.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        current.children.forEach { item ->
+                            val checked = selectedPaths.any { item.path == it || item.path.startsWith("$it/") }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    if (item.directory) explorerPath = item.path
+                                    else selectedPaths = if (checked) selectedPaths - item.path else selectedPaths + item.path
+                                }.padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { on ->
+                                        selectedPaths = if (on) {
+                                            (selectedPaths.filterNot { it == item.path || it.startsWith(item.path + "/") } + item.path).toSet()
+                                        } else selectedPaths - item.path
+                                    },
+                                )
+                                Icon(
+                                    if (item.directory) Icons.Default.Folder else Icons.Default.Download,
+                                    null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                                    Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        if (item.directory) "${item.fileCount} files · ${item.folderCount} folders · ${fmtSize(item.size)}"
+                                        else "${item.name.substringAfterLast('.', "File").uppercase()} · ${fmtSize(item.size)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (item.directory) {
+                                    IconButton(onClick = { explorerPath = item.path }) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Open folder")
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            "${selectedPaths.size} selected",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val selectedExefs = selectedPaths.any { it == "exefs" || it.startsWith("exefs/") }
+                        val selectedRomfs = selectedPaths.any { it == "romfs" || it.startsWith("romfs/") }
+                        Button(
+                            onClick = {
+                                vm.extract(g, selectedExefs, selectedRomfs, chosenUpdate,
+                                    selectedPaths = selectedPaths.toList())
+                                vm.closeExplorer()
+                                onDismiss()
+                            },
+                            enabled = selectedPaths.isNotEmpty() && vm.outputName != null,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Default.Download, null, Modifier.size(18.dp))
+                            Spacer(Modifier.size(8.dp))
+                            Text("Extract selected")
+                        }
+                    }
+                }
+            }
             if (g.dlc.isNotEmpty()) {
                 OptionRow(
                     "DLC", "${g.dlc.size} add-on content pack${if (g.dlc.size == 1) "" else "s"} found \u2014 extracted as RomFS",
