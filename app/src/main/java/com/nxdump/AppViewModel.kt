@@ -3,7 +3,6 @@ package com.nxdump
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
-import android.os.StatFs
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -21,7 +20,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.io.File
-import java.io.FileOutputStream
 import java.util.LinkedHashMap
 
 enum class Screen { LIBRARY, SETTINGS }
@@ -50,14 +48,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var explorerRoot by mutableStateOf<FileTree.Node?>(null); private set
     var explorerLoading by mutableStateOf(false); private set
     var explorerError by mutableStateOf<String?>(null); private set
-    var explorerCpkArchives by mutableStateOf<Map<String, String>>(emptyMap()); private set
-    private val explorerCpkFiles = ArrayList<File>()
+    var explorerCpkArchives by mutableStateOf<Set<String>>(emptySet()); private set
 
-    private fun clearExplorerCpkFiles() {
-        explorerCpkFiles.forEach { try { it.delete() } catch (_: Exception) { } }
-        explorerCpkFiles.clear()
-        explorerCpkArchives = emptyMap()
-    }
+    private fun clearExplorerCpkFiles() { explorerCpkArchives = emptySet() }
 
     private var scanJob: Job? = null
     private var explorerJob: Job? = null
@@ -200,45 +193,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (isActive) {
                     val visibleFiles = ArrayList<FileTree.FileEntry>(files.size)
-                    val archiveMap = LinkedHashMap<String, String>()
+                    val archivePaths = LinkedHashSet<String>()
                     files.forEach { entry ->
                         if (!entry.path.endsWith(".cpk", ignoreCase = true) || entry.source == null) {
                             visibleFiles.add(entry)
                         } else {
-                            var temp: File? = null
                             try {
-                                if (entry.size > StatFs(ctx.cacheDir.path).availableBytes)
-                                    throw IOException("Not enough free cache space to inspect ${entry.path}")
-                                temp = File.createTempFile("nxdump-explorer-", ".cpk", ctx.cacheDir)
-                                FileOutputStream(temp).use { output ->
-                                    val buffer = ByteArray(1024 * 1024)
-                                    var position = 0L
-                                    while (position < entry.size) {
-                                        val count = minOf(buffer.size.toLong(), entry.size - position).toInt()
-                                        entry.source.read(entry.offset + position, buffer, 0, count)
-                                        output.write(buffer, 0, count)
-                                        position += count
+                                val archive = CpkToolkit.listSource(entry.source.slice(entry.offset, entry.size))
+                                if (archive.files.isEmpty()) visibleFiles.add(entry) else {
+                                    archivePaths.add(entry.path)
+                                    archive.files.forEach { item ->
+                                        visibleFiles.add(FileTree.FileEntry(entry.path + "/" + item.path, item.size))
                                     }
                                 }
-                                val archive = CpkToolkit.listLocal(temp)
-                                archive.files.forEach { item ->
-                                    visibleFiles.add(FileTree.FileEntry(entry.path + "/" + item.path, item.size))
-                                }
-                                if (archive.files.isNotEmpty()) {
-                                    explorerCpkFiles.add(temp)
-                                    archiveMap[entry.path] = temp.absolutePath
-                                    temp = null
-                                } else {
-                                    visibleFiles.add(entry)
-                                }
-                            } catch (_: Exception) {
-                                visibleFiles.add(entry)
-                            } finally {
-                                temp?.delete()
-                            }
+                            } catch (_: Exception) { visibleFiles.add(entry) }
                         }
                     }
-                    explorerCpkArchives = archiveMap
+                    explorerCpkArchives = archivePaths
                     explorerRoot = FileTree.build(visibleFiles)
                 }
             } catch (e: CancellationException) {
@@ -266,8 +237,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         dlc: List<Entry> = emptyList(), selectedPaths: List<String> = emptyList(),
     ) {
         val cpkArchives = explorerCpkArchives
-        explorerCpkFiles.clear() // ownership transfers to the extraction service
-        explorerCpkArchives = emptyMap()
+        explorerCpkArchives = emptySet()
         Extractor.start(
             ctx,
             Request(

@@ -35,8 +35,8 @@ data class Request(
     val updateVersion: Long? = null,
     /** Selected ExeFS/RomFS paths; empty means the existing full extraction mode. */
     val selectedPaths: List<String> = emptyList(),
-    /** Temporary CPK files keyed by their virtual RomFS path. */
-    val cpkArchives: Map<String, String> = emptyMap(),
+    /** Virtual RomFS paths of CPK archives exposed by the File Explorer. */
+    val cpkArchives: Set<String> = emptySet(),
 )
 
 enum class Phase { IDLE, RUNNING, DONE, FAILED, CANCELLED }
@@ -153,7 +153,7 @@ class ExtractService : Service() {
                 if (r.selectedPaths.isEmpty()) {
                     Dumper.dump(base, upd, nupGame, r.appId, r.exefs, r.romfs, dlc, nupDlc, keys, sink, progress, r.jobs)
                 } else {
-                    val archivePaths = r.cpkArchives.keys.toList()
+                    val archivePaths = r.cpkArchives.toList()
                     val gameSelection = r.selectedPaths.filterNot { selected ->
                         archivePaths.any { archive -> selected == archive || selected.startsWith("$archive/") }
                     }
@@ -166,13 +166,31 @@ class ExtractService : Service() {
                                 keys, sink, progress, r.jobs, gameSelection, archivePaths)
                         }
                     }
-                    r.cpkArchives.forEach { (virtualPath, localPath) ->
-                        val archive = File(localPath)
-                        if (!archive.isFile) throw IOException("Temporary CPK archive is no longer available: $virtualPath")
-                        val entries = CpkToolkit.listLocal(archive).files
-                            .filter { FileTree.isSelected("$virtualPath/${it.path}", r.selectedPaths) }
-                            .map { it.path }
-                        if (entries.isNotEmpty()) CpkToolkit.extractSelectedToSink(ctx, archive, entries, sink, virtualPath)
+                    if (archivePaths.isNotEmpty()) {
+                        val indexed = Dumper.list(base, upd, nupGame, r.appId, r.exefs, r.romfs, keys)
+                        val byPath = indexed.filter { it.path in archivePaths }.associateBy { it.path }
+                        archivePaths.forEach { virtualPath ->
+                            val sourceEntry = byPath[virtualPath]
+                                ?: throw IOException("CPK archive is no longer available: $virtualPath")
+                            val source = sourceEntry.source ?: throw IOException("Unable to reopen CPK source: $virtualPath")
+                            val archiveFile = File.createTempFile("nxdump-extract-", ".cpk", cacheDir)
+                            try {
+                                archiveFile.outputStream().use { output ->
+                                    val buffer = ByteArray(1024 * 1024)
+                                    var offset = 0L
+                                    while (offset < sourceEntry.size) {
+                                        val amount = minOf(buffer.size.toLong(), sourceEntry.size - offset).toInt()
+                                        source.read(sourceEntry.offset + offset, buffer, 0, amount)
+                                        output.write(buffer, 0, amount)
+                                        offset += amount
+                                    }
+                                }
+                                val entries = CpkToolkit.listLocal(archiveFile).files
+                                    .filter { FileTree.isSelected("$virtualPath/${it.path}", r.selectedPaths) }
+                                    .map { it.path }
+                                if (entries.isNotEmpty()) CpkToolkit.extractSelectedToSink(ctx, archiveFile, entries, sink, virtualPath)
+                            } finally { archiveFile.delete() }
+                        }
                     }
                 }
             } finally {
@@ -184,7 +202,6 @@ class ExtractService : Service() {
         } catch (e: Throwable) {
             phase = Phase.FAILED; msg = e.message ?: e.toString()
         }
-        r.cpkArchives.values.forEach { try { File(it).delete() } catch (_: Exception) { } }
         Extractor.state.value = Extractor.state.value.copy(phase = phase, message = msg)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         val text = when (phase) { Phase.DONE -> "Extraction complete"; Phase.CANCELLED -> "Cancelled"; else -> "Failed: $msg" }

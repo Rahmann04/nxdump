@@ -51,6 +51,9 @@ public:
     
     // Open from memory
     Archive(const uint8_t* data, size_t size);
+
+    // Open through a random-access reader (does not copy the archive).
+    Archive(uint64_t size, std::function<void(uint64_t, uint8_t*, size_t)> reader);
     
     ~Archive();
     
@@ -108,6 +111,8 @@ private:
     
     std::unique_ptr<std::ifstream> file_;
     std::vector<uint8_t> data_;  // For memory mode
+    uint64_t source_size_ = 0;
+    std::function<void(uint64_t, uint8_t*, size_t)> reader_;
     
     std::vector<FileEntry> files_;
     

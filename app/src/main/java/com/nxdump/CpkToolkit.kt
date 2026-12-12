@@ -15,6 +15,7 @@ import java.util.UUID
 internal object CpkNative {
  init { System.loadLibrary("nxdump_cpk") }
  external fun list(path:String):String
+ external fun listSource(source:com.nxdump.core.Source):String
  external fun extract(input:String,output:String)
  external fun extractSelected(input:String,output:String,entries:Array<String>)
  external fun pack(inputDir:String,output:String,compression:Boolean)
@@ -25,9 +26,11 @@ object CpkToolkit {
  suspend fun list(context:Context,archive:Uri):ArchiveInfo=withContext(Dispatchers.IO){workspace(context){dir->
   val local=importUri(context.contentResolver,archive,File(dir,"input.cpk"));readLocal(local)
  }}
- fun listLocal(archive:File):ArchiveInfo = readLocal(archive)
- private fun readLocal(archive:File):ArchiveInfo {
-  val obj=JSONObject(CpkNative.list(archive.path));val arr=obj.getJSONArray("files")
+ fun listLocal(archive:File):ArchiveInfo = readInfo(CpkNative.list(archive.path))
+ fun listSource(source:com.nxdump.core.Source):ArchiveInfo = readInfo(CpkNative.listSource(source))
+ private fun readLocal(archive:File):ArchiveInfo = readInfo(CpkNative.list(archive.path))
+ private fun readInfo(json:String):ArchiveInfo {
+  val obj=JSONObject(json);val arr=obj.getJSONArray("files")
   val files=(0 until arr.length()).map{i->val f=arr.getJSONObject(i);FileInfo(f.getString("path"),f.getLong("size"),f.getLong("storedSize"),f.getBoolean("compressed"),f.getLong("id"))}
   return ArchiveInfo(obj.getInt("count"),obj.getInt("mode"),obj.getInt("alignment"),obj.optString("version"),files)
  }

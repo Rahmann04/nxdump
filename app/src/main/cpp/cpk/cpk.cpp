@@ -121,11 +121,23 @@ Archive::Archive(const std::string& filename) {
     if (!file_->is_open()) {
         throw std::runtime_error("Failed to open file: " + filename);
     }
+    file_->seekg(0, std::ios::end);
+    const auto end = file_->tellg();
+    if (end < 0) throw std::runtime_error("Unable to determine CPK size");
+    source_size_ = static_cast<uint64_t>(end);
+    file_->seekg(0, std::ios::beg);
     parse_header();
 }
 
 Archive::Archive(const uint8_t* data, size_t size) {
     data_.assign(data, data + size);
+    source_size_ = size;
+    parse_header();
+}
+
+Archive::Archive(uint64_t size, std::function<void(uint64_t, uint8_t*, size_t)> reader)
+    : source_size_(size), reader_(std::move(reader)) {
+    if (!reader_ || source_size_ < 0x800) throw std::runtime_error("Invalid random-access CPK source");
     parse_header();
 }
 
@@ -134,16 +146,20 @@ Archive::~Archive() = default;
 std::vector<uint8_t> Archive::read_data(uint64_t offset, size_t size) const {
     std::vector<uint8_t> result(size);
     
+    if (offset > std::numeric_limits<uint64_t>::max() - size ||
+        (source_size_ && offset + size > source_size_)) {
+        throw std::runtime_error("Read beyond end of CPK source");
+    }
     if (file_) {
         file_->seekg(static_cast<std::streamoff>(offset));
-        file_->read(reinterpret_cast<char*>(result.data()), size);
+        file_->read(reinterpret_cast<char*>(result.data()), static_cast<std::streamsize>(size));
         if (file_->gcount() != static_cast<std::streamsize>(size)) {
             throw std::runtime_error("Failed to read data from file");
         }
+    } else if (reader_) {
+        reader_(offset, result.data(), size);
     } else {
-        if (offset + size > data_.size()) {
-            throw std::runtime_error("Read beyond end of data");
-        }
+        if (offset + size > data_.size()) throw std::runtime_error("Read beyond end of data");
         std::memcpy(result.data(), data_.data() + offset, size);
     }
     
