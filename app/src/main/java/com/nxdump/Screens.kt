@@ -419,6 +419,35 @@ private fun findExplorerNode(root: FileTree.Node, path: String): FileTree.Node? 
     return node
 }
 
+private fun isExplorerPathSelected(path: String, selected: Set<String>): Boolean =
+    selected.any { path == it || path.startsWith("$it/") }
+
+private fun changeExplorerSelection(
+    root: FileTree.Node,
+    selected: Set<String>,
+    item: FileTree.Node,
+    checked: Boolean,
+): Set<String> {
+    if (checked) {
+        if (isExplorerPathSelected(item.path, selected)) return selected
+        return (selected.filterNot { it.startsWith(item.path + "/") } + item.path).toSet()
+    }
+
+    val covering = selected.filter { item.path.startsWith("$it/") }.maxByOrNull { it.length }
+    if (covering != null) {
+        val result = (selected - covering).toMutableSet()
+        var parent = findExplorerNode(root, covering) ?: return selected - covering
+        val relative = item.path.removePrefix("$covering/")
+        for (part in relative.split('/')) {
+            val child = parent.children.firstOrNull { it.name == part } ?: break
+            parent.children.filterNot { it.path == child.path }.forEach { result.add(it.path) }
+            parent = child
+        }
+        return result
+    }
+    return selected.filterNot { it == item.path || it.startsWith(item.path + "/") }.toSet()
+}
+
 @Composable
 fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -543,20 +572,18 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
                             modifier = Modifier.fillMaxWidth().height(320.dp),
                         ) {
                             items(current.children, key = { it.path }) { item ->
-                                val checked = selectedPaths.any { item.path == it || item.path.startsWith("$it/") }
+                                val checked = isExplorerPathSelected(item.path, selectedPaths)
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         if (item.directory) explorerPath = item.path
-                                        else selectedPaths = if (checked) selectedPaths - item.path else selectedPaths + item.path
+                                        else selectedPaths = changeExplorerSelection(root, selectedPaths, item, !checked)
                                     }.padding(vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Checkbox(
                                         checked = checked,
                                         onCheckedChange = { on ->
-                                            selectedPaths = if (on) {
-                                                (selectedPaths.filterNot { it == item.path || it.startsWith(item.path + "/") } + item.path).toSet()
-                                            } else selectedPaths - item.path
+                                            selectedPaths = changeExplorerSelection(root, selectedPaths, item, on)
                                         },
                                     )
                                     Icon(
