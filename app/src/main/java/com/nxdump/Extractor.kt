@@ -31,6 +31,8 @@ data class Request(
     val jobs: Int = 1,
     /** Which update package, when the update file is a NUP (it can hold several versions). */
     val updateVersion: Long? = null,
+    /** Selected ExeFS/RomFS/DLC paths; empty means the existing full extraction mode. */
+    val selectedPaths: List<String> = emptyList(),
 )
 
 enum class Phase { IDLE, RUNNING, DONE, FAILED, CANCELLED }
@@ -144,7 +146,12 @@ class ExtractService : Service() {
                     nupOnce(d.uri, d.name).packages.filter { it.kind == Nup.KIND_ADDON && it.titleId == d.titleId }
                         .ifEmpty { throw IOException("DLC ${"%016X".format(d.titleId)} isn't in \"${d.name}\" any more") }
                 }
-                Dumper.dump(base, upd, nupGame, r.appId, r.exefs, r.romfs, dlc, nupDlc, keys, sink, progress, r.jobs)
+                if (r.selectedPaths.isEmpty()) {
+                    Dumper.dump(base, upd, nupGame, r.appId, r.exefs, r.romfs, dlc, nupDlc, keys, sink, progress, r.jobs)
+                } else {
+                    Dumper.dumpSelected(base, upd, nupGame, r.appId, r.exefs, r.romfs, dlc, nupDlc,
+                        keys, sink, progress, r.jobs, r.selectedPaths)
+                }
             } finally {
                 opened.values.forEach { try { it.close() } catch (_: Exception) { } }
                 openedNup.values.forEach { try { it.close() } catch (_: Exception) { } }
