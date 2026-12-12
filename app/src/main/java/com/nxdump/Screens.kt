@@ -471,6 +471,7 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
     var browse by remember(g.appId) { mutableStateOf(false) }
     var explorerPath by remember(g.appId) { mutableStateOf("") }
     var selectedPaths by remember(g.appId) { mutableStateOf(setOf<String>()) }
+    var selectedCpkFiles by remember(g.appId) { mutableStateOf(setOf<String>()) }
     val chosenUpdate = if (hasUpdate && useUpdate) g.updates[minOf(sel, g.updates.size - 1)] else null
     var dlcOn by remember(g.appId) { mutableStateOf(false) }
     var dlcSel by remember(g.appId, g.dlc.map { it.titleId }) { mutableStateOf(g.dlc.map { it.titleId }.toSet()) }
@@ -505,6 +506,7 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
                     useUpdate = it
                     if (browse) {
                         selectedPaths = emptySet()
+                        selectedCpkFiles = emptySet()
                         vm.loadExplorer(g, if (it) g.updates[minOf(sel, g.updates.size - 1)] else null)
                     }
                 }
@@ -515,6 +517,7 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
                                 sel = i
                                 if (browse) {
                                     selectedPaths = emptySet()
+                                    selectedCpkFiles = emptySet()
                                     vm.loadExplorer(g, if (useUpdate) u else null)
                                 }
                             }, label = { Text(versionLabel(u)) })
@@ -538,6 +541,7 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
                     } else {
                         explorerPath = ""
                         selectedPaths = emptySet()
+                        selectedCpkFiles = emptySet()
                         vm.loadExplorer(g, chosenUpdate)
                         browse = true
                     }
@@ -556,6 +560,7 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
                         vm.loadExplorer(g, chosenUpdate)
                         explorerPath = ""
                         selectedPaths = emptySet()
+                        selectedCpkFiles = emptySet()
                     }) { Text("Reload") }
                     TextButton(onClick = { browse = false; vm.closeExplorer() }) { Text("Close") }
                 }
@@ -638,6 +643,14 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
                                         )
                                     }
                                     if (item.directory) {
+                                        if (item.path in vm.explorerCpkArchives) {
+                                            IconButton(onClick = {
+                                                selectedCpkFiles = if (item.path in selectedCpkFiles) selectedCpkFiles - item.path else selectedCpkFiles + item.path
+                                            }) {
+                                                Icon(Icons.Default.Download, if (item.path in selectedCpkFiles) "Deselect original CPK" else "Extract original CPK",
+                                                    tint = if (item.path in selectedCpkFiles) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
                                         IconButton(onClick = { explorerPath = item.path }) {
                                             Icon(Icons.Default.FolderOpen, "Open folder")
                                         }
@@ -646,7 +659,7 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
                             }
                         }
                         Text(
-                            "${selectedPaths.size} selected",
+                            "${selectedPaths.size + selectedCpkFiles.size} selected (${selectedCpkFiles.size} original CPK)",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -655,11 +668,11 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
                         Button(
                             onClick = {
                                 vm.extract(g, selectedExefs, selectedRomfs, chosenUpdate,
-                                    selectedPaths = selectedPaths.toList())
+                                    selectedPaths = selectedPaths.toList(), selectedCpkFiles = selectedCpkFiles)
                                 vm.closeExplorer()
                                 onDismiss()
                             },
-                            enabled = selectedPaths.isNotEmpty() && vm.outputName != null,
+                            enabled = (selectedPaths.isNotEmpty() || selectedCpkFiles.isNotEmpty()) && vm.outputName != null,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(Icons.Default.Download, null, Modifier.size(18.dp))

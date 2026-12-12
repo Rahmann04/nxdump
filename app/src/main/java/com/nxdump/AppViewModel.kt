@@ -235,6 +235,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun extract(
         game: Game, exefs: Boolean, romfs: Boolean, update: Entry?,
         dlc: List<Entry> = emptyList(), selectedPaths: List<String> = emptyList(),
+        selectedCpkFiles: Set<String> = emptySet(),
     ) {
         val cpkArchives = explorerCpkArchives
         explorerCpkArchives = emptySet()
@@ -244,7 +245,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 game.appId, game.base.name, game.base.uri, game.base.fileName,
                 update?.uri, update?.fileName, exefs, romfs,
                 dlc.map { DlcRef(it.uri, it.fileName, it.titleId) },
-                jobs, update?.version, selectedPaths, cpkArchives,
+                jobs, update?.version, selectedPaths, cpkArchives, selectedCpkFiles,
             ),
         )
     }
