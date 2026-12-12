@@ -71,6 +71,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -91,6 +92,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,6 +102,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.nxdump.core.FileTree
+import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------------------------
 // Helpers
@@ -409,6 +413,53 @@ private fun OptionRow(title: String, sub: String, checked: Boolean, onChange: (B
     )
 }
 
+private fun findExplorerNode(root: FileTree.Node, path: String): FileTree.Node? {
+    if (path.isEmpty()) return root
+    var node = root
+    for (part in path.split('/')) {
+        node = node.children.firstOrNull { it.name == part && it.directory } ?: return null
+    }
+    return node
+}
+
+private fun isExplorerPathSelected(path: String, selected: Set<String>): Boolean =
+    selected.any { path == it || path.startsWith("$it/") }
+
+private fun explorerSelectionState(
+    item: FileTree.Node,
+    selected: Set<String>,
+): ToggleableState {
+    if (isExplorerPathSelected(item.path, selected)) return ToggleableState.On
+    if (item.directory && selected.any { it.startsWith(item.path + "/") }) return ToggleableState.Indeterminate
+    return ToggleableState.Off
+}
+
+private fun changeExplorerSelection(
+    root: FileTree.Node,
+    selected: Set<String>,
+    item: FileTree.Node,
+    checked: Boolean,
+): Set<String> {
+    if (checked) {
+        if (isExplorerPathSelected(item.path, selected)) return selected
+        return (selected.filterNot { it.startsWith(item.path + "/") } + item.path).toSet()
+    }
+
+    val covering = selected.filter { item.path.startsWith("$it/") }.maxByOrNull { it.length }
+    if (covering != null) {
+        val result = (selected - covering).toMutableSet()
+        var parent = findExplorerNode(root, covering) ?: return selected - covering
+        val relative = item.path.removePrefix("$covering/")
+        for (part in relative.split('/')) {
+            val child = parent.children.firstOrNull { it.name == part } ?: break
+            parent.children.filterNot { it.path == child.path }.forEach { result.add(it.path) }
+            parent = child
+        }
+        return result
+    }
+    return selected.filterNot { it == item.path || it.startsWith(item.path + "/") }.toSet()
+}
+
 @Composable
 fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -417,12 +468,16 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
     var useUpdate by remember(g.appId) { mutableStateOf(true) }
     var sel by remember(g.appId) { mutableIntStateOf(0) }
     val hasUpdate = g.updates.isNotEmpty()
+    var browse by remember(g.appId) { mutableStateOf(false) }
+    var explorerPath by remember(g.appId) { mutableStateOf("") }
+    var selectedPaths by remember(g.appId) { mutableStateOf(setOf<String>()) }
+    val chosenUpdate = if (hasUpdate && useUpdate) g.updates[minOf(sel, g.updates.size - 1)] else null
     var dlcOn by remember(g.appId) { mutableStateOf(false) }
     var dlcSel by remember(g.appId, g.dlc.map { it.titleId }) { mutableStateOf(g.dlc.map { it.titleId }.toSet()) }
     val dlcPicked = g.dlc.filter { it.titleId in dlcSel }
     val canRun = (exefs || romfs || (dlcOn && dlcPicked.isNotEmpty())) && vm.outputName != null
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    ModalBottomSheet(onDismissRequest = { vm.closeExplorer(); onDismiss() }, sheetState = sheet) {
         Column(
             Modifier.padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -446,11 +501,23 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
                     "Merge update ${versionLabel(g.updates[minOf(sel, g.updates.size - 1)])}",
                     if (g.base.isNup) "Uses the update's ExeFS and its RomFS files over the base game's"
                     else "Uses the update's ExeFS and patches RomFS on top of the base game", useUpdate,
-                ) { useUpdate = it }
+                ) {
+                    useUpdate = it
+                    if (browse) {
+                        selectedPaths = emptySet()
+                        vm.loadExplorer(g, if (it) g.updates[minOf(sel, g.updates.size - 1)] else null)
+                    }
+                }
                 if (useUpdate && g.updates.size > 1) {
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         g.updates.forEachIndexed { i, u ->
-                            FilterChip(selected = sel == i, onClick = { sel = i }, label = { Text(versionLabel(u)) })
+                            FilterChip(selected = sel == i, onClick = {
+                                sel = i
+                                if (browse) {
+                                    selectedPaths = emptySet()
+                                    vm.loadExplorer(g, if (useUpdate) u else null)
+                                }
+                            }, label = { Text(versionLabel(u)) })
                         }
                     }
                 }
@@ -463,6 +530,145 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
             }
             TextButton(onClick = pickers.addFile) { Text(if (hasUpdate) "Add another update\u2026" else "Add update file\u2026") }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            FilledTonalButton(
+                onClick = {
+                    if (browse) {
+                        browse = false
+                        vm.closeExplorer()
+                    } else {
+                        explorerPath = ""
+                        selectedPaths = emptySet()
+                        vm.loadExplorer(g, chosenUpdate)
+                        browse = true
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+                Text("Browse RomFS / ExeFS")
+            }
+            if (browse) {
+                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("File explorer", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        vm.loadExplorer(g, chosenUpdate)
+                        explorerPath = ""
+                        selectedPaths = emptySet()
+                    }) { Text("Reload") }
+                    TextButton(onClick = { browse = false; vm.closeExplorer() }) { Text("Close") }
+                }
+                when {
+                    vm.explorerLoading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    vm.explorerError != null -> Text(
+                        vm.explorerError ?: "Unable to read contents",
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(8.dp),
+                    )
+                    vm.explorerRoot != null -> {
+                        val root = vm.explorerRoot!!
+                        val current = findExplorerNode(root, explorerPath) ?: root
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (explorerPath.isNotEmpty()) {
+                                IconButton(onClick = { explorerPath = explorerPath.substringBeforeLast('/', "") }) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Parent folder")
+                                }
+                            }
+                            Text(
+                                if (explorerPath.isEmpty()) "/" else explorerPath,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (current.children.isEmpty()) {
+                            Text("This folder is empty.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().height(320.dp),
+                        ) {
+                            items(current.children, key = { it.path }) { item ->
+                                val selectionState = explorerSelectionState(item, selectedPaths)
+                                val checked = selectionState == ToggleableState.On
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        if (item.directory) explorerPath = item.path
+                                        else selectedPaths = changeExplorerSelection(root, selectedPaths, item, !checked)
+                                    }.padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (item.directory) {
+                                        TriStateCheckbox(
+                                            state = selectionState,
+                                            onClick = {
+                                                selectedPaths = changeExplorerSelection(
+                                                    root, selectedPaths, item, selectionState != ToggleableState.On,
+                                                )
+                                            },
+                                        )
+                                    } else {
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = { on ->
+                                                selectedPaths = changeExplorerSelection(root, selectedPaths, item, on)
+                                            },
+                                        )
+                                    }
+                                    Icon(
+                                        if (item.directory) Icons.Default.Folder else Icons.Default.Download,
+                                        null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                                        Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            if (item.directory) "${item.fileCount} files · ${item.folderCount} folders · ${fmtSize(item.size)}"
+                                            else "${item.name.substringAfterLast('.', "File").uppercase()} · ${fmtSize(item.size)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            "Path: /${item.path}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (item.directory) {
+                                        IconButton(onClick = { explorerPath = item.path }) {
+                                            Icon(Icons.Default.FolderOpen, "Open folder")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            "${selectedPaths.size} selected",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val selectedExefs = selectedPaths.any { it == "exefs" || it.startsWith("exefs/") }
+                        val selectedRomfs = selectedPaths.any { it == "romfs" || it.startsWith("romfs/") }
+                        Button(
+                            onClick = {
+                                vm.extract(g, selectedExefs, selectedRomfs, chosenUpdate,
+                                    selectedPaths = selectedPaths.toList())
+                                vm.closeExplorer()
+                                onDismiss()
+                            },
+                            enabled = selectedPaths.isNotEmpty() && vm.outputName != null,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Default.Download, null, Modifier.size(18.dp))
+                            Spacer(Modifier.size(8.dp))
+                            Text("Extract selected")
+                        }
+                    }
+                }
+            }
             if (g.dlc.isNotEmpty()) {
                 OptionRow(
                     "DLC", "${g.dlc.size} add-on content pack${if (g.dlc.size == 1) "" else "s"} found \u2014 extracted as RomFS",
@@ -579,6 +785,48 @@ private fun SectionLabel(t: String) {
     )
 }
 
+
+@Composable
+private fun CpkToolsPanel() {
+ val context=LocalContext.current
+ val scope=androidx.compose.runtime.rememberCoroutineScope()
+ var archive by remember{mutableStateOf<android.net.Uri?>(null)}
+ var source by remember{mutableStateOf<android.net.Uri?>(null)}
+ var info by remember{mutableStateOf<CpkToolkit.ArchiveInfo?>(null)}
+ var busy by remember{mutableStateOf(false)}
+ var compression by remember{mutableStateOf(false)}
+ var status by remember{mutableStateOf<String?>(null)}
+ val pickArchive=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){u->if(u!=null){archive=u;info=null;status=null;try{context.contentResolver.takePersistableUriPermission(u,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){}}}
+ val pickSource=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){u->if(u!=null){source=u;try{context.contentResolver.takePersistableUriPermission(u,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){}}}
+ val pickTarget=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){u->val input=archive;if(u!=null&&input!=null)scope.launch{busy=true;status="Extracting CPK archive…";try{CpkToolkit.extract(context,input,u);status="Extraction completed."}catch(e:Exception){status="Extraction failed: ${e.message}"}finally{busy=false}}}
+ val createPacked=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){u->val folder=source;if(u!=null&&folder!=null)scope.launch{busy=true;status="Creating CPK archive…";try{CpkToolkit.pack(context,folder,u,compression);status="CPK archive created."}catch(e:Exception){status="Packing failed: ${e.message}"}finally{busy=false}}}
+ Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
+  Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+   Text("CPK Toolkit",style=MaterialTheme.typography.titleMedium)
+   Text("Read archive contents, extract files, or create a new CPK archive.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+   OutlinedButton(onClick={pickArchive.launch(arrayOf("*/*"))},modifier=Modifier.fillMaxWidth(),enabled=!busy){Text(archive?.lastPathSegment?:"Select CPK archive")}
+   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    Button(onClick={val input=archive?:return@Button;scope.launch{busy=true;status="Reading CPK…";try{info=CpkToolkit.list(context,input);status="Archive read successfully."}catch(e:Exception){status="Unable to read CPK: ${e.message}"}finally{busy=false}}},enabled=archive!=null&&!busy,modifier=Modifier.weight(1f)){Text("Read")}
+    Button(onClick={if(archive!=null)pickTarget.launch(null)},enabled=archive!=null&&!busy,modifier=Modifier.weight(1f)){Text("Extract")}
+   }
+   HorizontalDivider()
+   OutlinedButton(onClick={pickSource.launch(null)},modifier=Modifier.fillMaxWidth(),enabled=!busy){Text(source?.lastPathSegment?:"Select folder to pack")}
+   Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=compression,onCheckedChange={compression=it},enabled=!busy);Text("Enable CRILAYLA compression (files up to 256 MiB)")}
+   Button(onClick={if(source!=null)createPacked.launch("archive.cpk")},enabled=source!=null&&!busy,modifier=Modifier.fillMaxWidth()){Text("Create CPK")}
+   if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+   status?.let{Text(it,style=MaterialTheme.typography.bodySmall,color=if(it.contains("failed",true)||it.contains("unable",true))MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)}
+   info?.let{a->
+    HorizontalDivider()
+    Text("Files: ${a.count} · Mode: ${a.mode} · Alignment: ${a.alignment}",style=MaterialTheme.typography.labelMedium)
+    Text("Version: ${a.version}",style=MaterialTheme.typography.bodySmall)
+    LazyColumn(Modifier.fillMaxWidth().height(240.dp)){items(a.files,key={it.path}){f->
+     ListItem(headlineContent={Text(f.path,maxLines=2,overflow=TextOverflow.Ellipsis)},supportingContent={Text("${fmtSize(f.size)} · stored ${fmtSize(f.storedSize)}${if(f.compressed)" · CRILAYLA" else ""}")})
+    }}
+   }
+  }
+ }
+}
+
 @Composable
 fun SettingsScreen(vm: AppViewModel, pickers: Pickers, snack: SnackbarHostState) {
     Scaffold(
@@ -597,6 +845,8 @@ fun SettingsScreen(vm: AppViewModel, pickers: Pickers, snack: SnackbarHostState)
             Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            CpkToolsPanel()
+
             SectionLabel("Keys")
             PickerCard("prod.keys", "Not set", vm.keysSummary, "Replace", pickers.prodKeys)
             PickerCard("title.keys", "Optional \u2014 not set", if (vm.titleKeyCount > 0) "${vm.titleKeyCount} title keys" else null, "Replace", pickers.titleKeys)

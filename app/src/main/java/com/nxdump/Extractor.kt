@@ -15,7 +15,9 @@ import androidx.core.content.ContextCompat
 import com.nxdump.core.Analyzer
 import com.nxdump.core.Container
 import com.nxdump.core.Dumper
+import com.nxdump.core.FileTree
 import com.nxdump.core.Nup
+import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -31,6 +33,10 @@ data class Request(
     val jobs: Int = 1,
     /** Which update package, when the update file is a NUP (it can hold several versions). */
     val updateVersion: Long? = null,
+    /** Selected ExeFS/RomFS paths; empty means the existing full extraction mode. */
+    val selectedPaths: List<String> = emptyList(),
+    /** Virtual RomFS paths of CPK archives exposed by the File Explorer. */
+    val cpkArchives: Set<String> = emptySet(),
 )
 
 enum class Phase { IDLE, RUNNING, DONE, FAILED, CANCELLED }
@@ -144,7 +150,38 @@ class ExtractService : Service() {
                     nupOnce(d.uri, d.name).packages.filter { it.kind == Nup.KIND_ADDON && it.titleId == d.titleId }
                         .ifEmpty { throw IOException("DLC ${"%016X".format(d.titleId)} isn't in \"${d.name}\" any more") }
                 }
-                Dumper.dump(base, upd, nupGame, r.appId, r.exefs, r.romfs, dlc, nupDlc, keys, sink, progress, r.jobs)
+                if (r.selectedPaths.isEmpty()) {
+                    Dumper.dump(base, upd, nupGame, r.appId, r.exefs, r.romfs, dlc, nupDlc, keys, sink, progress, r.jobs)
+                } else {
+                    val archivePaths = r.cpkArchives.toList()
+                    val gameSelection = r.selectedPaths.filterNot { selected ->
+                        archivePaths.any { archive -> selected == archive || selected.startsWith("$archive/") }
+                    }
+                    if (gameSelection.isNotEmpty()) {
+                        if (archivePaths.isEmpty()) {
+                            Dumper.dumpSelected(base, upd, nupGame, r.appId, r.exefs, r.romfs, dlc, nupDlc,
+                                keys, sink, progress, r.jobs, gameSelection)
+                        } else {
+                            Dumper.dumpSelectedExcluding(base, upd, nupGame, r.appId, r.exefs, r.romfs, dlc, nupDlc,
+                                keys, sink, progress, r.jobs, gameSelection, archivePaths)
+                        }
+                    }
+                    if (archivePaths.isNotEmpty()) {
+                        val indexed = Dumper.list(base, upd, nupGame, r.appId, r.exefs, r.romfs, keys)
+                        val byPath = indexed.filter { it.path in archivePaths }.associateBy { it.path }
+                        archivePaths.forEach { virtualPath ->
+                            val sourceEntry = byPath[virtualPath]
+                                ?: throw IOException("CPK archive is no longer available: $virtualPath")
+                            val source = sourceEntry.source ?: throw IOException("Unable to reopen CPK source: $virtualPath")
+                            val archiveSource = source.slice(sourceEntry.offset, sourceEntry.size)
+                            val entries = CpkToolkit.listSource(archiveSource).files
+                                .filter { FileTree.isSelected("$virtualPath/${it.path}", r.selectedPaths) }
+                                .map { it.path }
+                            if (entries.isNotEmpty())
+                                CpkToolkit.extractSelectedToSink(archiveSource, entries, sink, virtualPath)
+                        }
+                    }
+                }
             } finally {
                 opened.values.forEach { try { it.close() } catch (_: Exception) { } }
                 openedNup.values.forEach { try { it.close() } catch (_: Exception) { } }

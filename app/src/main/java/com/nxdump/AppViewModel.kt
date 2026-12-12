@@ -9,11 +9,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.nxdump.core.Analyzer
+import com.nxdump.core.Dumper
+import com.nxdump.core.FileTree
+import com.nxdump.core.Nup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.IOException
+import java.io.File
+import java.util.LinkedHashMap
 
 enum class Screen { LIBRARY, SETTINGS }
 
@@ -38,8 +45,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var scanDone by mutableIntStateOf(0); private set
     var scanTotal by mutableIntStateOf(0); private set
     var message by mutableStateOf<String?>(null)
+    var explorerRoot by mutableStateOf<FileTree.Node?>(null); private set
+    var explorerLoading by mutableStateOf(false); private set
+    var explorerError by mutableStateOf<String?>(null); private set
+    var explorerCpkArchives by mutableStateOf<Set<String>>(emptySet()); private set
+
+    private fun clearExplorerCpkFiles() { explorerCpkArchives = emptySet() }
 
     private var scanJob: Job? = null
+    private var explorerJob: Job? = null
 
     init {
         refreshState()
@@ -145,14 +159,92 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun extract(game: Game, exefs: Boolean, romfs: Boolean, update: Entry?, dlc: List<Entry> = emptyList()) {
+    /** Reads the merged base/update file index without extracting file contents. */
+    fun loadExplorer(game: Game, update: Entry?) {
+        explorerJob?.cancel()
+        clearExplorerCpkFiles()
+        explorerRoot = null
+        explorerError = null
+        explorerLoading = true
+        explorerJob = viewModelScope.launch(Dispatchers.IO) {
+            val containers = LinkedHashMap<String, com.nxdump.core.Container>()
+            val nups = LinkedHashMap<String, NupFile>()
+            try {
+                val keys = KeyStore.load(ctx)
+                val files = if (game.base.isNup) {
+                    fun nup(uri: String, name: String): Nup =
+                        nups.getOrPut(uri) { openNup(ctx, Uri.parse(uri), name) }.nup
+                    val base = nup(game.base.uri, game.base.fileName).packages
+                        .firstOrNull { it.kind == Nup.KIND_BASE && Analyzer.appIdOf(it.titleId) == game.appId }
+                        ?: throw IOException("Base game package is no longer available")
+                    val patch = update?.let { entry ->
+                        nup(entry.uri, entry.fileName).packages
+                            .filter { it.kind == Nup.KIND_UPDATE && Analyzer.appIdOf(it.titleId) == game.appId }
+                            .firstOrNull { it.version == entry.version }
+                            ?: throw IOException("Selected update package is no longer available")
+                    }
+                    Dumper.list(null, null, Dumper.NupGame(base, patch), game.appId, true, true, keys)
+                } else {
+                    fun container(uri: String, name: String): com.nxdump.core.Container =
+                        containers.getOrPut(uri) { openContainer(ctx, Uri.parse(uri), name) }
+                    val base = container(game.base.uri, game.base.fileName)
+                    val patch = update?.let { container(it.uri, it.fileName) }
+                    Dumper.list(base, patch, null, game.appId, true, true, keys)
+                }
+                if (isActive) {
+                    val visibleFiles = ArrayList<FileTree.FileEntry>(files.size)
+                    val archivePaths = LinkedHashSet<String>()
+                    files.forEach { entry ->
+                        if (!entry.path.endsWith(".cpk", ignoreCase = true) || entry.source == null) {
+                            visibleFiles.add(entry)
+                        } else {
+                            try {
+                                val archive = CpkToolkit.listSource(entry.source.slice(entry.offset, entry.size))
+                                if (archive.files.isEmpty()) visibleFiles.add(entry) else {
+                                    archivePaths.add(entry.path)
+                                    archive.files.forEach { item ->
+                                        visibleFiles.add(FileTree.FileEntry(entry.path + "/" + item.path, item.size))
+                                    }
+                                }
+                            } catch (_: Exception) { visibleFiles.add(entry) }
+                        }
+                    }
+                    explorerCpkArchives = archivePaths
+                    explorerRoot = FileTree.build(visibleFiles)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isActive) explorerError = e.message ?: "Unable to read game contents"
+            } finally {
+                containers.values.forEach { try { it.close() } catch (_: Exception) { } }
+                nups.values.forEach { try { it.close() } catch (_: Exception) { } }
+                if (isActive) explorerLoading = false
+            }
+        }
+    }
+
+    fun closeExplorer() {
+        explorerJob?.cancel()
+        clearExplorerCpkFiles()
+        explorerRoot = null
+        explorerError = null
+        explorerLoading = false
+    }
+
+    fun extract(
+        game: Game, exefs: Boolean, romfs: Boolean, update: Entry?,
+        dlc: List<Entry> = emptyList(), selectedPaths: List<String> = emptyList(),
+    ) {
+        val cpkArchives = explorerCpkArchives
+        explorerCpkArchives = emptySet()
         Extractor.start(
             ctx,
             Request(
                 game.appId, game.base.name, game.base.uri, game.base.fileName,
                 update?.uri, update?.fileName, exefs, romfs,
                 dlc.map { DlcRef(it.uri, it.fileName, it.titleId) },
-                jobs, update?.version,
+                jobs, update?.version, selectedPaths, cpkArchives,
             ),
         )
     }

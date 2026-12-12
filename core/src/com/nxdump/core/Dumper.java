@@ -148,6 +148,45 @@ public final class Dumper {
     public static void dump(Container base, Container update, NupGame nupGame, long appId, boolean exefs, boolean romfs,
                             List<Dlc> dlc, List<List<Nup.Package>> nupDlc, Keys keys, Sink sink, Progress prog,
                             int threads) throws IOException {
+        dumpInternal(base, update, nupGame, appId, exefs, romfs, dlc, nupDlc, keys, sink, prog, threads, null, null);
+    }
+
+    /** Extracts only selected paths. A selected directory includes all descendant files. */
+    public static void dumpSelected(Container base, Container update, NupGame nupGame, long appId,
+                                    boolean exefs, boolean romfs, List<Dlc> dlc, List<List<Nup.Package>> nupDlc,
+                                    Keys keys, Sink sink, Progress prog, int threads,
+                                    List<String> selectedPaths) throws IOException {
+        if (selectedPaths == null || selectedPaths.isEmpty()) throw new NxException("Select at least one file or folder");
+        dumpInternal(base, update, nupGame, appId, exefs, romfs, dlc, nupDlc, keys, sink, prog, threads, selectedPaths, null);
+    }
+
+    /** Extracts selected paths while excluding virtual archive files from ordinary RomFS output. */
+    public static void dumpSelectedExcluding(Container base, Container update, NupGame nupGame, long appId,
+                                    boolean exefs, boolean romfs, List<Dlc> dlc, List<List<Nup.Package>> nupDlc,
+                                    Keys keys, Sink sink, Progress prog, int threads,
+                                    List<String> selectedPaths, List<String> excludedPaths) throws IOException {
+        if (selectedPaths == null || selectedPaths.isEmpty()) throw new NxException("Select at least one file or folder");
+        dumpInternal(base, update, nupGame, appId, exefs, romfs, dlc, nupDlc, keys, sink, prog, threads, selectedPaths, excludedPaths);
+    }
+
+    /** Lists files and sizes without copying their contents. Paths include the exefs/ or romfs/ root. */
+    public static List<FileTree.FileEntry> list(Container base, Container update, NupGame nupGame,
+                                                 long appId, boolean exefs, boolean romfs, Keys keys)
+            throws IOException {
+        List<Job> jobs = new ArrayList<>();
+        if (exefs || romfs) {
+            if (nupGame != null) addNupGameJobs(nupGame, exefs, romfs, jobs);
+            else addGameJobs(base, update, appId, exefs, romfs, needKeys(keys), jobs);
+        }
+        List<FileTree.FileEntry> files = new ArrayList<>(jobs.size());
+        for (Job job : jobs) files.add(new FileTree.FileEntry(job.path, job.size, job.src, job.off));
+        return files;
+    }
+
+    private static void dumpInternal(Container base, Container update, NupGame nupGame, long appId,
+                                     boolean exefs, boolean romfs, List<Dlc> dlc,
+                                     List<List<Nup.Package>> nupDlc, Keys keys, Sink sink, Progress prog,
+                                     int threads, List<String> selectedPaths, List<String> excludedPaths) throws IOException {
         List<Job> jobs = new ArrayList<>();
         if (exefs || romfs) {
             if (nupGame != null) addNupGameJobs(nupGame, exefs, romfs, jobs);
@@ -155,7 +194,9 @@ public final class Dumper {
         }
         if (dlc != null) for (Dlc d : dlc) addDlcJobs(d, needKeys(keys), jobs);
         if (nupDlc != null) for (List<Nup.Package> d : nupDlc) addNupDlcJobs(d, jobs);
-        copy(jobs, sink, prog, threads);
+        if (selectedPaths != null) jobs.removeIf(job -> !FileTree.isSelected(job.path, selectedPaths));
+        if (excludedPaths != null && !excludedPaths.isEmpty()) jobs.removeIf(job -> FileTree.isSelected(job.path, excludedPaths));
+        if (!jobs.isEmpty() || excludedPaths == null || excludedPaths.isEmpty()) copy(jobs, sink, prog, threads);
     }
 
     private static Keys needKeys(Keys keys) throws NxException {
