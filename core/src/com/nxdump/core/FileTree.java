@@ -58,6 +58,7 @@ public final class FileTree {
         final String path;
         final Map<String, MutableNode> children = new LinkedHashMap<>();
         boolean directory;
+        boolean fileAdded;
         long size;
 
         MutableNode(String name, String path, boolean directory) {
@@ -90,10 +91,10 @@ public final class FileTree {
                     parent.children.put(part, child);
                 } else if (isFile && child.directory || !isFile && !child.directory) {
                     throw new IllegalArgumentException("File/directory path collision: " + file.path);
-                } else if (isFile && child.size != 0) {
+                } else if (isFile && child.fileAdded) {
                     throw new IllegalArgumentException("Duplicate file path: " + file.path);
                 }
-                if (isFile) child.size = file.size;
+                if (isFile) { child.size = file.size; child.fileAdded = true; }
                 parent = child;
             }
         }
@@ -103,7 +104,7 @@ public final class FileTree {
     private static Node freeze(MutableNode source) {
         List<Node> children = new ArrayList<>();
         long size = source.directory ? 0 : source.size;
-        int files = source.directory ? 0 : 0;
+        int files = 0;
         int folders = 0;
         for (MutableNode child : source.children.values()) {
             Node node = freeze(child);
