@@ -16,7 +16,7 @@ import java.util.Map;
 public final class FileTree {
     private FileTree() {}
 
-    /** A file supplied by a container parser. Its path is relative to the RomFS/ExeFS root. */
+    /** A file supplied by a container parser. Its path is relative to the game root and includes romfs/ or exefs/. */
     public static final class FileEntry {
         public final String path;
         public final long size;
@@ -31,7 +31,7 @@ public final class FileTree {
     /** Immutable explorer row. Directories are sorted before files. */
     public static final class Node {
         public final String name;
-        /** Path relative to the selected RomFS/ExeFS root; empty for the root node. */
+        /** Path relative to the combined explorer root; empty for the root node. */
         public final String path;
         public final boolean directory;
         /** File size for a file, or recursive total size for a directory. */
