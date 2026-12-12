@@ -34,7 +34,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName(if (ciKeystore != null) "ci" else "debug")
+            // Never fall back to the debug key for a release APK.
+            signingConfig = if (ciKeystore != null) signingConfigs.getByName("ci") else null
         }
     }
     compileOptions {

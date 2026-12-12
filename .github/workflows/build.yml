@@ -17,48 +17,52 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.10.2
-      - name: Decode keystore
+      - name: Validate and decode release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            for name in KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-              if [ -z "${!name}" ]; then
-                echo "::error::Missing required signing secret: $name"
-                exit 1
-              fi
-            done
-            echo "$KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/release.jks"
-            test -s "$GITHUB_WORKSPACE/release.jks" || { echo "::error::Decoded keystore is empty"; exit 1; }
-            keytool -list -keystore "$GITHUB_WORKSPACE/release.jks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
-            echo "KEYSTORE_FILE=$GITHUB_WORKSPACE/release.jks" >> "$GITHUB_ENV"
-            echo "Release keystore validated; CI signing enabled."
-          else
-            echo "KEYSTORE_FILE=" >> "$GITHUB_ENV"
-            echo "No release keystore configured; using debug signing."
-          fi
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required signing secret: $name"
+              exit 1
+            fi
+          done
+
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/release.jks"
+          test -s "$GITHUB_WORKSPACE/release.jks" || {
+            echo "::error::Decoded keystore is empty"
+            exit 1
+          }
+          chmod 600 "$GITHUB_WORKSPACE/release.jks"
+          keytool -list -keystore "$GITHUB_WORKSPACE/release.jks" \
+            -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+
+          echo "KEYSTORE_FILE=$GITHUB_WORKSPACE/release.jks" >> "$GITHUB_ENV"
+          echo "Release keystore validated."
       - name: Build release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          # a tag v1.2.3 names the version 1.2.3; every build counts up the version code
+          # A v1.2.3 tag names the version 1.2.3; run_number provides an increasing version code.
           VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
           VERSION_CODE: ${{ github.run_number }}
         run: gradle assembleRelease --no-daemon --stacktrace
       - name: Name the APK
         run: |
-          v="${GITHUB_REF_NAME}"
+          v="$GITHUB_REF_NAME"
           case "$GITHUB_REF" in refs/tags/v*) ;; *) v="${v//\//-}-$(git rev-parse --short HEAD)" ;; esac
           mkdir -p dist && cp app/build/outputs/apk/release/*.apk "dist/NxDump-$v.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: NxDump-apk
           path: dist/*.apk
-      # A tag: a GitHub release with the APK, the tag's message as its notes (pushed again: notes and APK replaced)
+      # A tag: create or update a GitHub release using the tag message as release notes.
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
