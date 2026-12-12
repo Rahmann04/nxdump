@@ -17,7 +17,7 @@ android {
         versionName = System.getenv("VERSION_NAME")?.removePrefix("v")?.takeIf { it.isNotBlank() } ?: "1.0"
     }
 
-    val ciKeystore = System.getenv("KEYSTORE_FILE")
+    val ciKeystore = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
     signingConfigs {
         if (ciKeystore != null) {
             create("ci") {
