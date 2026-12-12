@@ -460,11 +460,23 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
                     "Merge update ${versionLabel(g.updates[minOf(sel, g.updates.size - 1)])}",
                     if (g.base.isNup) "Uses the update's ExeFS and its RomFS files over the base game's"
                     else "Uses the update's ExeFS and patches RomFS on top of the base game", useUpdate,
-                ) { useUpdate = it }
+                ) {
+                    useUpdate = it
+                    if (browse) {
+                        selectedPaths = emptySet()
+                        vm.loadExplorer(g, if (it) g.updates[minOf(sel, g.updates.size - 1)] else null)
+                    }
+                }
                 if (useUpdate && g.updates.size > 1) {
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         g.updates.forEachIndexed { i, u ->
-                            FilterChip(selected = sel == i, onClick = { sel = i }, label = { Text(versionLabel(u)) })
+                            FilterChip(selected = sel == i, onClick = {
+                                sel = i
+                                if (browse) {
+                                    selectedPaths = emptySet()
+                                    vm.loadExplorer(g, if (useUpdate) u else null)
+                                }
+                            }, label = { Text(versionLabel(u)) })
                         }
                     }
                 }
