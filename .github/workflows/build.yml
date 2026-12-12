@@ -1,7 +1,7 @@
 name: Build APK
 on:
   push:
-    branches: [development]
+    branches: [development, test]
     tags: ['v*']
   workflow_dispatch:
 permissions:
