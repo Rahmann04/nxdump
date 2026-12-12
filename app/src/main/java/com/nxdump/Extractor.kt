@@ -37,6 +37,8 @@ data class Request(
     val selectedPaths: List<String> = emptyList(),
     /** Virtual RomFS paths of CPK archives exposed by the File Explorer. */
     val cpkArchives: Set<String> = emptySet(),
+    /** CPK archive paths selected for extraction as their original, unchanged files. */
+    val cpkFilePaths: Set<String> = emptySet(),
 )
 
 enum class Phase { IDLE, RUNNING, DONE, FAILED, CANCELLED }
@@ -150,7 +152,7 @@ class ExtractService : Service() {
                     nupOnce(d.uri, d.name).packages.filter { it.kind == Nup.KIND_ADDON && it.titleId == d.titleId }
                         .ifEmpty { throw IOException("DLC ${"%016X".format(d.titleId)} isn't in \"${d.name}\" any more") }
                 }
-                if (r.selectedPaths.isEmpty()) {
+                if (r.selectedPaths.isEmpty() && r.cpkFilePaths.isEmpty()) {
                     Dumper.dump(base, upd, nupGame, r.appId, r.exefs, r.romfs, dlc, nupDlc, keys, sink, progress, r.jobs)
                 } else {
                     val archivePaths = r.cpkArchives.toList()
@@ -174,11 +176,26 @@ class ExtractService : Service() {
                                 ?: throw IOException("CPK archive is no longer available: $virtualPath")
                             val source = sourceEntry.source ?: throw IOException("Unable to reopen CPK source: $virtualPath")
                             val archiveSource = source.slice(sourceEntry.offset, sourceEntry.size)
-                            val entries = CpkToolkit.listSource(archiveSource).files
-                                .filter { FileTree.isSelected("$virtualPath/${it.path}", r.selectedPaths) }
-                                .map { it.path }
-                            if (entries.isNotEmpty())
-                                CpkToolkit.extractSelectedToSink(archiveSource, entries, sink, virtualPath)
+                            if (virtualPath in r.cpkFilePaths) {
+                                // Preserve the original CPK byte-for-byte; do not unpack/repack it.
+                                sink.open(virtualPath).use { output ->
+                                    val buffer = ByteArray(1024 * 1024)
+                                    var position = 0L
+                                    while (position < sourceEntry.size) {
+                                        val count = minOf(buffer.size.toLong(), sourceEntry.size - position).toInt()
+                                        source.read(sourceEntry.offset + position, buffer, 0, count)
+                                        output.write(buffer, 0, count)
+                                        position += count
+                                        if (Extractor.cancelFlag) throw InterruptedIOException("Cancelled")
+                                    }
+                                }
+                            } else {
+                                val entries = CpkToolkit.listSource(archiveSource).files
+                                    .filter { FileTree.isSelected("$virtualPath/${it.path}", r.selectedPaths) }
+                                    .map { it.path }
+                                if (entries.isNotEmpty())
+                                    CpkToolkit.extractSelectedToSink(archiveSource, entries, sink, virtualPath)
+                            }
                         }
                     }
                 }
