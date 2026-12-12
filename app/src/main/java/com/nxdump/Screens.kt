@@ -531,10 +531,15 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             FilledTonalButton(
                 onClick = {
-                    explorerPath = ""
-                    selectedPaths = emptySet()
-                    vm.loadExplorer(g, chosenUpdate)
-                    browse = true
+                    if (browse) {
+                        browse = false
+                        vm.closeExplorer()
+                    } else {
+                        explorerPath = ""
+                        selectedPaths = emptySet()
+                        vm.loadExplorer(g, chosenUpdate)
+                        browse = true
+                    }
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -798,47 +803,3 @@ fun SettingsScreen(vm: AppViewModel, pickers: Pickers, snack: SnackbarHostState)
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SectionLabel("Keys")
-            PickerCard("prod.keys", "Not set", vm.keysSummary, "Replace", pickers.prodKeys)
-            PickerCard("title.keys", "Optional \u2014 not set", if (vm.titleKeyCount > 0) "${vm.titleKeyCount} title keys" else null, "Replace", pickers.titleKeys)
-            SectionLabel("Folders")
-            PickerCard("Game folder", "Not set", vm.gamesName, "Change", pickers.gamesFolder)
-            if (vm.gamesName != null) TextButton(onClick = { vm.clearGamesFolder() }) { Text("Remove game folder") }
-            PickerCard("Output folder", "Not set", vm.outputName, "Change", pickers.outputFolder)
-            SectionLabel("Performance")
-            Text("Parallel jobs: ${vm.jobs}", style = MaterialTheme.typography.titleMedium)
-            if (vm.maxJobs > 1) Slider(
-                value = vm.jobs.toFloat(), onValueChange = { vm.changeJobs(it.toInt().coerceIn(1, vm.maxJobs)) },
-                valueRange = 1f..vm.maxJobs.toFloat(), steps = (vm.maxJobs - 2).coerceAtLeast(0),
-            )
-            Text(
-                "How many files are extracted at the same time. Big files are also decrypted ahead while the previous part is " +
-                    "being written. Lower it if extraction stalls, your phone gets hot, or your storage can't keep up.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            SectionLabel("Library")
-            ListItem(
-                headlineContent = { Text("Added folders") },
-                supportingContent = { Text("${vm.folderCount} folder(s), searched with every subfolder") },
-                trailingContent = { if (vm.folderCount > 0) TextButton(onClick = { vm.clearFolders() }) { Text("Clear") } },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            )
-            ListItem(
-                headlineContent = { Text("Individually added files") },
-                supportingContent = { Text("${vm.extraCount} file(s)") },
-                trailingContent = { if (vm.extraCount > 0) TextButton(onClick = { vm.clearExtraFiles() }) { Text("Clear") } },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            )
-            OutlinedButton(onClick = { vm.rescan(true); vm.screen = Screen.LIBRARY }, modifier = Modifier.fillMaxWidth()) {
-                Text("Rescan everything")
-            }
-            SectionLabel("About")
-            Text(
-                "NxDump extracts ExeFS, RomFS and DLC from XCI / NSP / NCA files you own, and from NUP files (unencrypted " +
-                    "Switch / Switch 2 dumps: base, updates and DLC in one file, no keys needed). Keys never leave your device. " +
-                    "Compressed NSZ/XCZ files are not supported.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(24.dp))
-        }
-    }
-}
