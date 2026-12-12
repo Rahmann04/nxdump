@@ -31,7 +31,7 @@ data class Request(
     val jobs: Int = 1,
     /** Which update package, when the update file is a NUP (it can hold several versions). */
     val updateVersion: Long? = null,
-    /** Selected ExeFS/RomFS/DLC paths; empty means the existing full extraction mode. */
+    /** Selected ExeFS/RomFS paths; empty means the existing full extraction mode. */
     val selectedPaths: List<String> = emptyList(),
 )
 
