@@ -71,6 +71,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -91,6 +92,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -422,6 +424,15 @@ private fun findExplorerNode(root: FileTree.Node, path: String): FileTree.Node? 
 private fun isExplorerPathSelected(path: String, selected: Set<String>): Boolean =
     selected.any { path == it || path.startsWith("$it/") }
 
+private fun explorerSelectionState(
+    item: FileTree.Node,
+    selected: Set<String>,
+): ToggleableState {
+    if (isExplorerPathSelected(item.path, selected)) return ToggleableState.On
+    if (item.directory && selected.any { it.startsWith(item.path + "/") }) return ToggleableState.Indeterminate
+    return ToggleableState.Off
+}
+
 private fun changeExplorerSelection(
     root: FileTree.Node,
     selected: Set<String>,
@@ -572,7 +583,8 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
                             modifier = Modifier.fillMaxWidth().height(320.dp),
                         ) {
                             items(current.children, key = { it.path }) { item ->
-                                val checked = isExplorerPathSelected(item.path, selectedPaths)
+                                val selectionState = explorerSelectionState(item, selectedPaths)
+                                val checked = selectionState == ToggleableState.On
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         if (item.directory) explorerPath = item.path
@@ -580,12 +592,23 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
                                     }.padding(vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Checkbox(
-                                        checked = checked,
-                                        onCheckedChange = { on ->
-                                            selectedPaths = changeExplorerSelection(root, selectedPaths, item, on)
-                                        },
-                                    )
+                                    if (item.directory) {
+                                        TriStateCheckbox(
+                                            state = selectionState,
+                                            onClick = {
+                                                selectedPaths = changeExplorerSelection(
+                                                    root, selectedPaths, item, selectionState != ToggleableState.On,
+                                                )
+                                            },
+                                        )
+                                    } else {
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = { on ->
+                                                selectedPaths = changeExplorerSelection(root, selectedPaths, item, on)
+                                            },
+                                        )
+                                    }
                                     Icon(
                                         if (item.directory) Icons.Default.Folder else Icons.Default.Download,
                                         null,
