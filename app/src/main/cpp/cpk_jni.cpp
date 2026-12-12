@@ -31,6 +31,86 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_nxdump_CpkNative_listSource(JNIEnv
  e->DeleteGlobalRef(src); e->DeleteLocalRef(cls); return listJson(e,a);
  }catch(const std::exception&x){throwJava(e,x);return nullptr;}}
 extern "C" JNIEXPORT void JNICALL Java_com_nxdump_CpkNative_extract(JNIEnv*e,jobject,jstring i,jstring o){try{cpk::Archive a(fromJString(e,i));for(auto&f:a.files())safe(f.full_path());a.extract_all(fromJString(e,o));}catch(const std::exception&x){throwJava(e,x);}}
+
+extern "C" JNIEXPORT void JNICALL Java_com_nxdump_CpkNative_extractSelectedSource(
+    JNIEnv* e, jobject, jobject source, jobjectArray names, jobject sink, jstring prefix) {
+    jobject sourceRef = nullptr;
+    try {
+        if (!source || !names || !sink) throw std::runtime_error("Missing CPK extraction argument");
+        jclass sourceClass = e->GetObjectClass(source);
+        jmethodID sizeMethod = e->GetMethodID(sourceClass, "size", "()J");
+        jmethodID readMethod = e->GetMethodID(sourceClass, "read", "(J[BII)V");
+        if (!sizeMethod || !readMethod) throw std::runtime_error("Unsupported CPK source");
+        const jlong total = e->CallLongMethod(source, sizeMethod);
+        if (e->ExceptionCheck() || total < 0) { e->ExceptionClear(); throw std::runtime_error("Unable to read CPK source size"); }
+        sourceRef = e->NewGlobalRef(source);
+        cpk::Archive archive(static_cast<uint64_t>(total),
+            [e, sourceRef, readMethod](uint64_t pos, uint8_t* out, size_t len) {
+                if (len > static_cast<size_t>(std::numeric_limits<jsize>::max())) throw std::runtime_error("CPK read is too large");
+                jbyteArray bytes = e->NewByteArray(static_cast<jsize>(len));
+                if (!bytes) throw std::runtime_error("Unable to allocate CPK read buffer");
+                e->CallVoidMethod(sourceRef, readMethod, static_cast<jlong>(pos), bytes, 0, static_cast<jint>(len));
+                if (e->ExceptionCheck()) { e->ExceptionClear(); e->DeleteLocalRef(bytes); throw std::runtime_error("Unable to read CPK source data"); }
+                e->GetByteArrayRegion(bytes, 0, static_cast<jsize>(len), reinterpret_cast<jbyte*>(out));
+                e->DeleteLocalRef(bytes);
+                if (e->ExceptionCheck()) { e->ExceptionClear(); throw std::runtime_error("Unable to copy CPK source data"); }
+            });
+        jclass sinkClass = e->GetObjectClass(sink);
+        jmethodID openMethod = e->GetMethodID(sinkClass, "open", "(Ljava/lang/String;)Ljava/io/OutputStream;");
+        jclass outputClass = e->FindClass("java/io/OutputStream");
+        jmethodID writeMethod = e->GetMethodID(outputClass, "write", "([BII)V");
+        jmethodID closeMethod = e->GetMethodID(outputClass, "close", "()V");
+        if (!openMethod || !writeMethod || !closeMethod) throw std::runtime_error("Unsupported extraction destination");
+        const std::string root = fromJString(e, prefix);
+        const jsize count = e->GetArrayLength(names);
+        if (count <= 0) throw std::runtime_error("Select at least one CPK entry");
+        for (jsize n = 0; n < count; ++n) {
+            auto value = static_cast<jstring>(e->GetObjectArrayElement(names, n));
+            if (!value) throw std::runtime_error("Invalid selected CPK entry");
+            const std::string name = fromJString(e, value);
+            e->DeleteLocalRef(value);
+            safe(name);
+            const auto* entry = archive.find_file(name);
+            if (!entry) throw std::runtime_error("CPK entry not found: " + name);
+            const std::string relative = root.empty() ? name : root + "/" + name;
+            jstring javaPath = e->NewStringUTF(relative.c_str());
+            jobject output = e->CallObjectMethod(sink, openMethod, javaPath);
+            e->DeleteLocalRef(javaPath);
+            if (e->ExceptionCheck() || !output) { if (e->ExceptionCheck()) e->ExceptionClear(); throw std::runtime_error("Unable to create extracted CPK entry"); }
+            try {
+                archive.extract_file_to(*entry, [e, output, writeMethod](const uint8_t* data, size_t len) {
+                    constexpr size_t maxChunk = 1024 * 1024;
+                    for (size_t offset = 0; offset < len;) {
+                        const size_t amount = std::min(maxChunk, len - offset);
+                        jbyteArray bytes = e->NewByteArray(static_cast<jsize>(amount));
+                        if (!bytes) throw std::runtime_error("Unable to allocate output buffer");
+                        e->SetByteArrayRegion(bytes, 0, static_cast<jsize>(amount), reinterpret_cast<const jbyte*>(data + offset));
+                        if (!e->ExceptionCheck()) e->CallVoidMethod(output, writeMethod, bytes, 0, static_cast<jint>(amount));
+                        e->DeleteLocalRef(bytes);
+                        if (e->ExceptionCheck()) { e->ExceptionClear(); throw std::runtime_error("Unable to write extracted CPK entry"); }
+                        offset += amount;
+                    }
+                });
+                e->CallVoidMethod(output, closeMethod);
+                if (e->ExceptionCheck()) { e->ExceptionClear(); throw std::runtime_error("Unable to finish extracted CPK entry"); }
+            } catch (...) {
+                e->CallVoidMethod(output, closeMethod);
+                if (e->ExceptionCheck()) e->ExceptionClear();
+                e->DeleteLocalRef(output);
+                throw;
+            }
+            e->DeleteLocalRef(output);
+        }
+        e->DeleteLocalRef(outputClass);
+        e->DeleteLocalRef(sinkClass);
+        e->DeleteLocalRef(sourceClass);
+        e->DeleteGlobalRef(sourceRef);
+        sourceRef = nullptr;
+    } catch (const std::exception& x) {
+        if (sourceRef) e->DeleteGlobalRef(sourceRef);
+        throwJava(e, x);
+    }
+}
 extern "C" JNIEXPORT void JNICALL Java_com_nxdump_CpkNative_extractSelected(JNIEnv*e,jobject,jstring i,jstring o,jobjectArray names){
  try{
   cpk::Archive a(fromJString(e,i));

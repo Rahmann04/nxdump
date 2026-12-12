@@ -386,6 +386,26 @@ std::vector<uint8_t> Archive::extract_file(const std::string& name) const {
     return extract_file(*entry);
 }
 
+void Archive::extract_file_to(const FileEntry& entry,
+                              const std::function<void(const uint8_t*, size_t)>& write) const {
+    if (!write) throw std::runtime_error("Missing CPK output writer");
+    if (entry.is_compressed()) {
+        const auto data = extract_file(entry);
+        if (!data.empty()) write(data.data(), data.size());
+        return;
+    }
+    uint64_t source_offset = content_offset_ + entry.offset;
+    if (toc_offset_ > 0) source_offset = 0x800 + entry.offset;
+    constexpr size_t chunk_size = 1024 * 1024;
+    uint64_t copied = 0;
+    while (copied < entry.file_size) {
+        const size_t amount = static_cast<size_t>(std::min<uint64_t>(chunk_size, entry.file_size - copied));
+        const auto chunk = read_data(source_offset + copied, amount);
+        write(chunk.data(), chunk.size());
+        copied += amount;
+    }
+}
+
 void Archive::extract_all(const std::string& output_dir,
                           std::function<void(const std::string&, size_t, size_t)> progress) const {
     create_directories(output_dir);

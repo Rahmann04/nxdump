@@ -18,6 +18,7 @@ internal object CpkNative {
  external fun listSource(source:com.nxdump.core.Source):String
  external fun extract(input:String,output:String)
  external fun extractSelected(input:String,output:String,entries:Array<String>)
+ external fun extractSelectedSource(source:com.nxdump.core.Source,entries:Array<String>,sink:com.nxdump.core.Dumper.Sink,prefix:String)
  external fun pack(inputDir:String,output:String,compression:Boolean)
 }
 object CpkToolkit {
@@ -34,18 +35,9 @@ object CpkToolkit {
   val files=(0 until arr.length()).map{i->val f=arr.getJSONObject(i);FileInfo(f.getString("path"),f.getLong("size"),f.getLong("storedSize"),f.getBoolean("compressed"),f.getLong("id"))}
   return ArchiveInfo(obj.getInt("count"),obj.getInt("mode"),obj.getInt("alignment"),obj.optString("version"),files)
  }
- fun extractSelectedToSink(context:Context,archive:File,entries:List<String>,sink:com.nxdump.core.Dumper.Sink,prefix:String){
+ fun extractSelectedToSink(source:com.nxdump.core.Source,entries:List<String>,sink:com.nxdump.core.Dumper.Sink,prefix:String){
   if(entries.isEmpty())return
-  workspace(context){dir->
-   val output=File(dir,"selected");if(!output.mkdirs())throw IOException("Unable to create temporary extraction folder")
-   CpkNative.extractSelected(archive.path,output.path,entries.distinct().toTypedArray())
-   output.walkTopDown().filter{it.isFile}.forEach{file->
-    val relative=file.relativeTo(output).path.replace(File.separatorChar, '/')
-    val safe=relative.split('/').all{it.isNotEmpty()&&it!="."&&it!=".."}
-    if(!safe)throw IOException("Unsafe extracted CPK path")
-    sink.open(prefix.trimEnd('/')+"/"+relative).use{out->FileInputStream(file).use{input->input.copyTo(out,CHUNK)}}
-   }
-  }
+  CpkNative.extractSelectedSource(source,entries.distinct().toTypedArray(),sink,prefix.trimEnd('/'))
  }
  suspend fun extract(context:Context,archive:Uri,destinationTree:Uri)=withContext(Dispatchers.IO){workspace(context){dir->
   val local=importUri(context.contentResolver,archive,File(dir,"input.cpk"));val output=File(dir,"extracted");if(!output.mkdirs())throw IOException("Unable to create temporary extraction folder")

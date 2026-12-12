@@ -68,6 +68,9 @@ public:
     
     // Extract a single file (returns decompressed data)
     std::vector<uint8_t> extract_file(const FileEntry& entry) const;
+
+    // Extract an entry directly to a consumer without an intermediate file.
+    void extract_file_to(const FileEntry& entry, const std::function<void(const uint8_t*, size_t)>& write) const;
     
     // Extract a single file by name
     std::vector<uint8_t> extract_file(const std::string& name) const;

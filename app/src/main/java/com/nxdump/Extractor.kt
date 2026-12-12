@@ -173,23 +173,12 @@ class ExtractService : Service() {
                             val sourceEntry = byPath[virtualPath]
                                 ?: throw IOException("CPK archive is no longer available: $virtualPath")
                             val source = sourceEntry.source ?: throw IOException("Unable to reopen CPK source: $virtualPath")
-                            val archiveFile = File.createTempFile("nxdump-extract-", ".cpk", cacheDir)
-                            try {
-                                archiveFile.outputStream().use { output ->
-                                    val buffer = ByteArray(1024 * 1024)
-                                    var offset = 0L
-                                    while (offset < sourceEntry.size) {
-                                        val amount = minOf(buffer.size.toLong(), sourceEntry.size - offset).toInt()
-                                        source.read(sourceEntry.offset + offset, buffer, 0, amount)
-                                        output.write(buffer, 0, amount)
-                                        offset += amount
-                                    }
-                                }
-                                val entries = CpkToolkit.listLocal(archiveFile).files
-                                    .filter { FileTree.isSelected("$virtualPath/${it.path}", r.selectedPaths) }
-                                    .map { it.path }
-                                if (entries.isNotEmpty()) CpkToolkit.extractSelectedToSink(ctx, archiveFile, entries, sink, virtualPath)
-                            } finally { archiveFile.delete() }
+                            val archiveSource = source.slice(sourceEntry.offset, sourceEntry.size)
+                            val entries = CpkToolkit.listSource(archiveSource).files
+                                .filter { FileTree.isSelected("$virtualPath/${it.path}", r.selectedPaths) }
+                                .map { it.path }
+                            if (entries.isNotEmpty())
+                                CpkToolkit.extractSelectedToSink(archiveSource, entries, sink, virtualPath)
                         }
                     }
                 }
