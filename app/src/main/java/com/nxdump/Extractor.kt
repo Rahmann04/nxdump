@@ -163,7 +163,7 @@ class ExtractService : Service() {
                                 keys, sink, progress, r.jobs, gameSelection)
                         } else {
                             Dumper.dumpSelectedExcluding(base, upd, nupGame, r.appId, r.exefs, r.romfs, dlc, nupDlc,
-                                keys, sink, progress, r.jobs, gameSelection, archivePaths)
+                                keys, sink, progress, r.jobs, gameSelection, archivePaths.filterNot { it in r.cpkFilePaths })
                         }
                     }
                     if (archivePaths.isNotEmpty()) {
