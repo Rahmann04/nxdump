@@ -31,8 +31,8 @@ object CpkToolkit {
   val files=(0 until arr.length()).map{i->val f=arr.getJSONObject(i);FileInfo(f.getString("path"),f.getLong("size"),f.getLong("storedSize"),f.getBoolean("compressed"),f.getLong("id"))}
   return ArchiveInfo(obj.getInt("count"),obj.getInt("mode"),obj.getInt("alignment"),obj.optString("version"),files)
  }
- suspend fun extractSelectedToSink(context:Context,archive:File,entries:List<String>,sink:com.nxdump.core.Dumper.Sink,prefix:String)=withContext(Dispatchers.IO){
-  if(entries.isEmpty())return@withContext
+ fun extractSelectedToSink(context:Context,archive:File,entries:List<String>,sink:com.nxdump.core.Dumper.Sink,prefix:String){
+  if(entries.isEmpty())return
   workspace(context){dir->
    val output=File(dir,"selected");if(!output.mkdirs())throw IOException("Unable to create temporary extraction folder")
    CpkNative.extractSelected(archive.path,output.path,entries.distinct().toTypedArray())
