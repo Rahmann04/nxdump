@@ -33,7 +33,13 @@ jobs:
           done
 
           umask 077
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/release.jks"
+          # Remove whitespace introduced when copying wrapped Base64 output.
+          KEYSTORE_BASE64_CLEAN="$(printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]')"
+          if ! printf '%s' "$KEYSTORE_BASE64_CLEAN" | base64 --decode > "$GITHUB_WORKSPACE/release.jks"; then
+            rm -f "$GITHUB_WORKSPACE/release.jks"
+            echo "::error::KEYSTORE_BASE64 is malformed. Recreate it from the original .jks file and update the GitHub secret."
+            exit 1
+          fi
           test -s "$GITHUB_WORKSPACE/release.jks" || {
             echo "::error::Decoded keystore is empty"
             exit 1
