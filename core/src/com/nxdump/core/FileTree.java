@@ -79,7 +79,7 @@ public final class FileTree {
             for (int i = 0; i < parts.length; i++) {
                 String part = parts[i];
                 if (part.isEmpty() || part.equals(".") || part.equals("..")
-                        || part.indexOf('\\\\') >= 0 || part.indexOf('\0') >= 0) {
+                        || part.contains("\\\\") || part.indexOf((char) 0) >= 0) {
                     throw new IllegalArgumentException("Unsafe path: " + file.path);
                 }
                 if (path.length() > 0) path.append('/');
