@@ -436,7 +436,7 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
     val dlcPicked = g.dlc.filter { it.titleId in dlcSel }
     val canRun = (exefs || romfs || (dlcOn && dlcPicked.isNotEmpty())) && vm.outputName != null
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    ModalBottomSheet(onDismissRequest = { vm.closeExplorer(); onDismiss() }, sheetState = sheet) {
         Column(
             Modifier.padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -558,10 +558,17 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    Text(
+                                        "Path: /${item.path}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                                 if (item.directory) {
                                     IconButton(onClick = { explorerPath = item.path }) {
-                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Open folder")
+                                        Icon(Icons.Default.FolderOpen, "Open folder")
                                     }
                                 }
                             }
