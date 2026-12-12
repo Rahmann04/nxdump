@@ -1,6 +1,7 @@
 name: Build APK
 on:
   push:
+    branches: [development]
     tags: ['v*']
   workflow_dispatch:
 permissions:
@@ -33,7 +34,6 @@ jobs:
           done
 
           umask 077
-          # Remove whitespace introduced when copying wrapped Base64 output.
           KEYSTORE_BASE64_CLEAN="$(printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]')"
           if ! printf '%s' "$KEYSTORE_BASE64_CLEAN" | base64 --decode > "$GITHUB_WORKSPACE/release.jks"; then
             rm -f "$GITHUB_WORKSPACE/release.jks"
@@ -55,7 +55,6 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          # A v1.2.3 tag names the version 1.2.3; run_number provides an increasing version code.
           VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
           VERSION_CODE: ${{ github.run_number }}
         run: gradle assembleRelease --no-daemon --stacktrace
@@ -68,7 +67,6 @@ jobs:
         with:
           name: NxDump-apk
           path: dist/*.apk
-      # A tag: create or update a GitHub release using the tag message as release notes.
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
