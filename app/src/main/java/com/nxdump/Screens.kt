@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -527,48 +528,52 @@ fun GameSheet(vm: AppViewModel, g: Game, pickers: Pickers, onDismiss: () -> Unit
                         if (current.children.isEmpty()) {
                             Text("This folder is empty.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        current.children.forEach { item ->
-                            val checked = selectedPaths.any { item.path == it || item.path.startsWith("$it/") }
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clickable {
-                                    if (item.directory) explorerPath = item.path
-                                    else selectedPaths = if (checked) selectedPaths - item.path else selectedPaths + item.path
-                                }.padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Checkbox(
-                                    checked = checked,
-                                    onCheckedChange = { on ->
-                                        selectedPaths = if (on) {
-                                            (selectedPaths.filterNot { it == item.path || it.startsWith(item.path + "/") } + item.path).toSet()
-                                        } else selectedPaths - item.path
-                                    },
-                                )
-                                Icon(
-                                    if (item.directory) Icons.Default.Folder else Icons.Default.Download,
-                                    null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                                    Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        if (item.directory) "${item.fileCount} files · ${item.folderCount} folders · ${fmtSize(item.size)}"
-                                        else "${item.name.substringAfterLast('.', "File").uppercase()} · ${fmtSize(item.size)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().height(320.dp),
+                        ) {
+                            items(current.children, key = { it.path }) { item ->
+                                val checked = selectedPaths.any { item.path == it || item.path.startsWith("$it/") }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        if (item.directory) explorerPath = item.path
+                                        else selectedPaths = if (checked) selectedPaths - item.path else selectedPaths + item.path
+                                    }.padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { on ->
+                                            selectedPaths = if (on) {
+                                                (selectedPaths.filterNot { it == item.path || it.startsWith(item.path + "/") } + item.path).toSet()
+                                            } else selectedPaths - item.path
+                                        },
                                     )
-                                    Text(
-                                        "Path: /${item.path}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                    Icon(
+                                        if (item.directory) Icons.Default.Folder else Icons.Default.Download,
+                                        null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
                                     )
-                                }
-                                if (item.directory) {
-                                    IconButton(onClick = { explorerPath = item.path }) {
-                                        Icon(Icons.Default.FolderOpen, "Open folder")
+                                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                                        Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            if (item.directory) "${item.fileCount} files · ${item.folderCount} folders · ${fmtSize(item.size)}"
+                                            else "${item.name.substringAfterLast('.', "File").uppercase()} · ${fmtSize(item.size)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            "Path: /${item.path}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (item.directory) {
+                                        IconButton(onClick = { explorerPath = item.path }) {
+                                            Icon(Icons.Default.FolderOpen, "Open folder")
+                                        }
                                     }
                                 }
                             }
