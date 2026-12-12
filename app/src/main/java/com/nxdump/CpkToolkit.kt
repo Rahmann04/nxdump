@@ -36,7 +36,7 @@ object CpkToolkit {
   workspace(context){dir->
    val output=File(dir,"selected");if(!output.mkdirs())throw IOException("Unable to create temporary extraction folder")
    CpkNative.extractSelected(archive.path,output.path,entries.distinct().toTypedArray())
-   output.walkTopDown().filter{it.isFile}.forEach{file->
+   output.walkTopDown().filter{it.isFile()}.forEach{file->
     val relative=file.relativeTo(output).path.replace(File.separatorChar, '/')
     val safe=relative.split('/').all{it.isNotEmpty()&&it!="."&&it!=".."}
     if(!safe)throw IOException("Unsafe extracted CPK path")
@@ -52,7 +52,7 @@ object CpkToolkit {
  suspend fun pack(context:Context,sourceTree:Uri,destination:Uri,compression:Boolean=false)=withContext(Dispatchers.IO){workspace(context){dir->
   val source=File(dir,"source");if(!source.mkdirs())throw IOException("Unable to create temporary source folder")
   val tree=DocumentFile.fromTreeUri(context,sourceTree)?:throw IOException("Invalid source folder");copySafToDirectory(context.contentResolver,tree,source)
-  if(source.walkTopDown().none{it.isFile})throw IOException("Source folder contains no files")
+  if(source.walkTopDown().none{it.isFile()})throw IOException("Source folder contains no files")
   val output=File(dir,"output.cpk");CpkNative.pack(source.path,output.path,compression)
   context.contentResolver.openOutputStream(destination,"w")?.use{sink->FileInputStream(output).use{it.copyTo(sink,CHUNK)}}?:throw IOException("Unable to open CPK destination")
  }}
@@ -64,14 +64,14 @@ object CpkToolkit {
  }
  private fun copyDirectoryToSaf(resolver:ContentResolver,source:File,target:DocumentFile){source.listFiles()?.forEach{f->
   if(f.isDirectory){val d=target.findFile(f.name)?:target.createDirectory(f.name)?:throw IOException("Unable to create folder ${f.name}");copyDirectoryToSaf(resolver,f,d)}
-  else{val d=target.findFile(f.name)?.takeIf{it.isFile}?:target.createFile("application/octet-stream",f.name)?:throw IOException("Unable to create ${f.name}")
-   resolver.openOutputStream(d.uri,"w")?.use{o->FileInputStream(f).use{it.copyTo(o,CHUNK)}}?:throw IOException("Unable to write ${f.name}")}
+  else{val d=target.findFile(f.name)?.takeIf{it.isFile()}?:target.createFile("application/octet-stream",f.name)?:throw IOException("Unable to create ${f.name}")
+   resolver.openOutputStream(d.getUri(),"w")?.use{o->FileInputStream(f).use{it.copyTo(o,CHUNK)}}?:throw IOException("Unable to write ${f.name}")}
  }}
  private fun copySafToDirectory(resolver:ContentResolver,source:DocumentFile,target:File){source.listFiles().forEach{item->
   val name=item.name?:throw IOException("A source item has no name")
   if(name=="."||name==".."||name.contains('/')||name.contains(92.toChar()))throw IOException("Invalid source item name")
-  if(item.isDirectory){val d=File(target,name);if(!d.mkdirs()&&!d.isDirectory)throw IOException("Unable to create ${name}");copySafToDirectory(resolver,item,d)}
-  else if(item.isFile){val d=File(target,name);resolver.openInputStream(item.uri)?.use{i->FileOutputStream(d).use{i.copyTo(it,CHUNK)}}?:throw IOException("Unable to read ${name}")}
+  if(item.isDirectory()){val d=File(target,name);if(!d.mkdirs()&&!d.isDirectory)throw IOException("Unable to create ${name}");copySafToDirectory(resolver,item,d)}
+  else if(item.isFile()){val d=File(target,name);resolver.openInputStream(item.getUri())?.use{i->FileOutputStream(d).use{i.copyTo(it,CHUNK)}}?:throw IOException("Unable to read ${name}")}
  }}
  private const val CHUNK=1024*1024
 }
