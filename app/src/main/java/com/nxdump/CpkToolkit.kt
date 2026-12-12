@@ -16,16 +16,34 @@ internal object CpkNative {
  init { System.loadLibrary("nxdump_cpk") }
  external fun list(path:String):String
  external fun extract(input:String,output:String)
+ external fun extractSelected(input:String,output:String,entries:Array<String>)
  external fun pack(inputDir:String,output:String,compression:Boolean)
 }
 object CpkToolkit {
  data class FileInfo(val path:String,val size:Long,val storedSize:Long,val compressed:Boolean,val id:Long)
  data class ArchiveInfo(val count:Int,val mode:Int,val alignment:Int,val version:String,val files:List<FileInfo>)
  suspend fun list(context:Context,archive:Uri):ArchiveInfo=withContext(Dispatchers.IO){workspace(context){dir->
-  val local=importUri(context.contentResolver,archive,File(dir,"input.cpk"));val obj=JSONObject(CpkNative.list(local.path));val arr=obj.getJSONArray("files")
-  val files=(0 until arr.length()).map{i->val f=arr.getJSONObject(i);FileInfo(f.getString("path"),f.getLong("size"),f.getLong("storedSize"),f.getBoolean("compressed"),f.getLong("id"))}
-  ArchiveInfo(obj.getInt("count"),obj.getInt("mode"),obj.getInt("alignment"),obj.optString("version"),files)
+  val local=importUri(context.contentResolver,archive,File(dir,"input.cpk"));readLocal(local)
  }}
+ fun listLocal(archive:File):ArchiveInfo = readLocal(archive)
+ private fun readLocal(archive:File):ArchiveInfo {
+  val obj=JSONObject(CpkNative.list(archive.path));val arr=obj.getJSONArray("files")
+  val files=(0 until arr.length()).map{i->val f=arr.getJSONObject(i);FileInfo(f.getString("path"),f.getLong("size"),f.getLong("storedSize"),f.getBoolean("compressed"),f.getLong("id"))}
+  return ArchiveInfo(obj.getInt("count"),obj.getInt("mode"),obj.getInt("alignment"),obj.optString("version"),files)
+ }
+ suspend fun extractSelectedToSink(context:Context,archive:File,entries:List<String>,sink:com.nxdump.core.Dumper.Sink,prefix:String)=withContext(Dispatchers.IO){
+  if(entries.isEmpty())return@withContext
+  workspace(context){dir->
+   val output=File(dir,"selected");if(!output.mkdirs())throw IOException("Unable to create temporary extraction folder")
+   CpkNative.extractSelected(archive.path,output.path,entries.distinct().toTypedArray())
+   output.walkTopDown().filter{it.isFile}.forEach{file->
+    val relative=file.relativeTo(output).path.replace(File.separatorChar, '/')
+    val safe=relative.split('/').all{it.isNotEmpty()&&it!="."&&it!=".."}
+    if(!safe)throw IOException("Unsafe extracted CPK path")
+    sink.open(prefix.trimEnd('/')+"/"+relative).use{out->FileInputStream(file).use{input->input.copyTo(out,CHUNK)}}
+   }
+  }
+ }
  suspend fun extract(context:Context,archive:Uri,destinationTree:Uri)=withContext(Dispatchers.IO){workspace(context){dir->
   val local=importUri(context.contentResolver,archive,File(dir,"input.cpk"));val output=File(dir,"extracted");if(!output.mkdirs())throw IOException("Unable to create temporary extraction folder")
   CpkNative.extract(local.path,output.path);val target=DocumentFile.fromTreeUri(context,destinationTree)?:throw IOException("Invalid destination folder")

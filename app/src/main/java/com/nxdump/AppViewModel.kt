@@ -3,6 +3,7 @@ package com.nxdump
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.StatFs
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -19,6 +20,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.IOException
+import java.io.File
+import java.io.FileOutputStream
 import java.util.LinkedHashMap
 
 enum class Screen { LIBRARY, SETTINGS }
@@ -47,6 +50,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var explorerRoot by mutableStateOf<FileTree.Node?>(null); private set
     var explorerLoading by mutableStateOf(false); private set
     var explorerError by mutableStateOf<String?>(null); private set
+    var explorerCpkArchives by mutableStateOf<Map<String, String>>(emptyMap()); private set
+    private val explorerCpkFiles = ArrayList<File>()
+
+    private fun clearExplorerCpkFiles() {
+        explorerCpkFiles.forEach { try { it.delete() } catch (_: Exception) { } }
+        explorerCpkFiles.clear()
+        explorerCpkArchives = emptyMap()
+    }
 
     private var scanJob: Job? = null
     private var explorerJob: Job? = null
@@ -158,6 +169,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Reads the merged base/update file index without extracting file contents. */
     fun loadExplorer(game: Game, update: Entry?) {
         explorerJob?.cancel()
+        clearExplorerCpkFiles()
         explorerRoot = null
         explorerError = null
         explorerLoading = true
@@ -186,7 +198,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val patch = update?.let { container(it.uri, it.fileName) }
                     Dumper.list(base, patch, null, game.appId, true, true, keys)
                 }
-                if (isActive) explorerRoot = FileTree.build(files)
+                if (isActive) {
+                    val visibleFiles = ArrayList<FileTree.FileEntry>(files.size)
+                    val archiveMap = LinkedHashMap<String, String>()
+                    files.forEach { entry ->
+                        if (!entry.path.endsWith(".cpk", ignoreCase = true) || entry.source == null) {
+                            visibleFiles.add(entry)
+                        } else {
+                            var temp: File? = null
+                            try {
+                                if (entry.size > StatFs(ctx.cacheDir.path).availableBytes)
+                                    throw IOException("Not enough free cache space to inspect ${entry.path}")
+                                temp = File.createTempFile("nxdump-explorer-", ".cpk", ctx.cacheDir)
+                                FileOutputStream(temp).use { output ->
+                                    val buffer = ByteArray(1024 * 1024)
+                                    var position = 0L
+                                    while (position < entry.size) {
+                                        val count = minOf(buffer.size.toLong(), entry.size - position).toInt()
+                                        entry.source.read(entry.offset + position, buffer, 0, count)
+                                        output.write(buffer, 0, count)
+                                        position += count
+                                    }
+                                }
+                                val archive = CpkToolkit.listLocal(temp)
+                                archive.files.forEach { item ->
+                                    visibleFiles.add(FileTree.FileEntry(entry.path + "/" + item.path, item.size))
+                                }
+                                if (archive.files.isNotEmpty()) {
+                                    explorerCpkFiles.add(temp)
+                                    archiveMap[entry.path] = temp.absolutePath
+                                    temp = null
+                                } else {
+                                    visibleFiles.add(entry)
+                                }
+                            } catch (_: Exception) {
+                                visibleFiles.add(entry)
+                            } finally {
+                                temp?.delete()
+                            }
+                        }
+                    }
+                    explorerCpkArchives = archiveMap
+                    explorerRoot = FileTree.build(visibleFiles)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -201,6 +255,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeExplorer() {
         explorerJob?.cancel()
+        clearExplorerCpkFiles()
         explorerRoot = null
         explorerError = null
         explorerLoading = false
@@ -210,13 +265,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         game: Game, exefs: Boolean, romfs: Boolean, update: Entry?,
         dlc: List<Entry> = emptyList(), selectedPaths: List<String> = emptyList(),
     ) {
+        val cpkArchives = explorerCpkArchives
+        explorerCpkFiles.clear() // ownership transfers to the extraction service
+        explorerCpkArchives = emptyMap()
         Extractor.start(
             ctx,
             Request(
                 game.appId, game.base.name, game.base.uri, game.base.fileName,
                 update?.uri, update?.fileName, exefs, romfs,
                 dlc.map { DlcRef(it.uri, it.fileName, it.titleId) },
-                jobs, update?.version, selectedPaths,
+                jobs, update?.version, selectedPaths, cpkArchives,
             ),
         )
     }

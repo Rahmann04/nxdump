@@ -20,11 +20,18 @@ public final class FileTree {
     public static final class FileEntry {
         public final String path;
         public final long size;
+        /** Optional random-access source for streaming this file while its container remains open. */
+        public final Source source;
+        public final long offset;
 
-        public FileEntry(String path, long size) {
-            if (path == null || size < 0) throw new IllegalArgumentException("Invalid file entry");
+        public FileEntry(String path, long size) { this(path, size, null, 0); }
+
+        public FileEntry(String path, long size, Source source, long offset) {
+            if (path == null || size < 0 || offset < 0) throw new IllegalArgumentException("Invalid file entry");
             this.path = path;
             this.size = size;
+            this.source = source;
+            this.offset = offset;
         }
     }
 
